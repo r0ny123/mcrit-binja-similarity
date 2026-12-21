@@ -9,48 +9,38 @@ Use [MCRIT](https://github.com/familiary/mcrit) code similarity in Binary Ninja'
 
 ![Screenshot of an MCRIT match rendered side by side as Pseudo C in Binary Ninja, changed lines in orange, above the session's MCRIT results.](docs/rendered-diff.png)
 
-## Features
+It works out of the box: MCRIT runs inside Binary Ninja, so you don't need a server.
 
-- **MCRIT as a session provider.** Every function in one binary gets its best MCRIT match in the other, scored on Binary Ninja's 0–255 scale.
-- **Works out of the box.** By default MCRIT runs inside Binary Ninja. You don't need a server, Docker, MongoDB or an account.
-- **Or bring your corpus.** Point it at an MCRIT server or mcritweb, with your API token, to match against shared samples, labels and families.
-- **Side-by-side diffs.** Render any match in the Graph or Linear view, as disassembly, IL or pseudo-code. Changed lines are orange, removed red, added green.
-- **Apply.** Copy names, types, variables and comments from the matched function, and optionally name unnamed functions after their MCRIT label.
-- **Sessions that remember.** Save the built-in server's samples to a file and load them at the next start, so sessions skip uploading and indexing binaries they have seen.
-- **Confidence reflects ambiguity.** It drops when another candidate scores close to the best one.
-- **x86, x86_64, aarch64 and 32-bit ARM** (ARM and Thumb-2, little-endian) binaries.
+- Every function in binary B gets its best MCRIT match in binary A, scored 0–255. The confidence drops when two candidates are close.
+- **Render** a match side by side in the Graph or Linear view, as disassembly, IL or pseudo-code. Changed lines are orange, removed lines red and added lines green.
+- **Apply** a match to copy names, types, variables and comments over.
+- Optionally use your own MCRIT server or mcritweb to match against a shared corpus.
+- Supports x86, x86_64, aarch64 and 32-bit ARM (ARM and Thumb-2, little-endian).
 
-What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
-
-For the MCRIT sidebar that browses a corpus inside IDA, Binary Ninja or Ghidra, see the [MCRIT plugin](https://github.com/familiary/mcrit-plugin). The two install side by side.
-
-## Requirements
-
-Binary Ninja **Ultimate** 6.0, build 10601 or newer. Binary Similarity is an Ultimate feature; on other editions the plugin stays idle.
+What changed in each release is in [CHANGELOG.md](CHANGELOG.md). To browse a corpus by family, use the [MCRIT plugin](https://github.com/familiary/mcrit-plugin) sidebar. The two plugins install side by side.
 
 ## Install
 
-**From the extension manager**, once the plugin is listed there: `Plugins > Manage Extensions`, search for **MCRIT Similarity**, and click **Install**. Binary Ninja installs the Python packages it needs (`smda`, `requests` and `mcrit`, about 190 MB with numpy, scipy and lief). Restart Binary Ninja, and it is ready to use.
+You need Binary Ninja **Ultimate** 6.0, build 10601 or newer. Binary Similarity is an Ultimate feature, and on other editions the plugin does nothing.
+
+**Extension manager:** go to `Plugins > Manage Extensions`, search for **MCRIT Similarity** and click **Install**, then restart. It also installs `smda`, `requests` and `mcrit`, about 190 MB in total.
 
 **From a clone:**
 
-1. Link the repository into Binary Ninja's plugin folder (`Plugins > Open Plugin Folder...` opens it):
+1. Link the repo into the plugin folder (`Plugins > Open Plugin Folder...` shows where it is):
 
    ```bash
    git clone https://github.com/r0ny123/mcrit-binja-similarity
-   cd mcrit-binja-similarity
-   # macOS
-   ln -s "$PWD" ~/Library/Application\ Support/Binary\ Ninja/plugins/mcrit-binja-similarity
-   # Linux
-   ln -s "$PWD" ~/.binaryninja/plugins/mcrit-binja-similarity
+   ln -s "$PWD/mcrit-binja-similarity" ~/.binaryninja/plugins/   # Linux
+   ln -s "$PWD/mcrit-binja-similarity" ~/Library/Application\ Support/Binary\ Ninja/plugins/   # macOS
    ```
 
    ```bat
    :: Windows
-   mklink /J "%APPDATA%\Binary Ninja\plugins\mcrit-binja-similarity" "%CD%"
+   mklink /J "%APPDATA%\Binary Ninja\plugins\mcrit-binja-similarity" mcrit-binja-similarity
    ```
 
-2. Install the Python packages. Open the command palette (`Cmd+P` / `Ctrl+P`), run `Install python3 module`, and enter one package per line:
+2. Open the command palette (`Cmd/Ctrl+P`), run `Install python3 module`, and enter:
 
    ```text
    smda==7.0.0
@@ -58,162 +48,86 @@ Binary Ninja **Ultimate** 6.0, build 10601 or newer. Binary Similarity is an Ult
    mcrit==1.18.0
    ```
 
-3. Restart Binary Ninja. The log shows `Registered MCRIT Binary Similarity provider`.
-
-To install the packages from a terminal instead, use the module folder Binary Ninja reads. `python3.13` must match the version Binary Ninja bundles (the folder is named `python3xx`):
-
-```bash
-# macOS; on Linux use ~/.binaryninja, on Windows "%APPDATA%\Binary Ninja"
-python3.13 -m pip install --target ~/Library/Application\ Support/Binary\ Ninja/python313/site-packages -r requirements.txt
-```
-
-If `python.interpreter` in Settings points at your own Python, install into that one.
-
-## Choose a server
-
-Out of the box the plugin uses the built-in server, so there is nothing to set up. To match against your own MCRIT server or mcritweb instead, open Settings (`Cmd+,` / `Ctrl+,`), search for `mcrit_similarity`, and set:
-
-| Server | Server URL | Also set |
-|---|---|---|
-| Built-in (default) | `builtin` | nothing |
-| MCRIT API | for example `http://127.0.0.1:8000/` | nothing |
-| mcritweb | `https://<host>/api/` | **Username** and **API token** |
-
-Then run `Plugins > MCRIT Similarity > Test Server Connection`. It reports the server's MCRIT version, or what is wrong with the URL or token, and works with no file open.
+3. Restart. The log should show `Registered MCRIT Binary Similarity provider`.
 
 ## Compare two binaries
 
-1. `File > New Similarity Session`, then **Quick Setup**.
-2. Pick the reference binary A and the binary B to find matches in (`Browse files...` if they are not open).
-3. Pick a profile. **Review matches first** runs MCRIT next to BinDiff and WARP. **Apply matches automatically** adds a resolver that applies the best match by itself.
-4. Let Quick Setup run the session, or press **Start**.
+1. Go to `File > New Similarity Session` and pick **Quick Setup**.
+2. Pick binary A (the reference) and binary B (the one to find matches in).
+3. Pick a profile: **Review matches first**, or **Apply matches automatically**.
+4. Press **Start**.
 
-Select B's node in the session graph to list its matches, and type `MCRIT` in the search box to keep only this provider's. **Render** shows the selected pair under **Rendered Result**; **Apply** copies the match into B, except placeholder names such as `sub_140005480`. Both offer to open the binaries if they are not open.
+Select B's node in the session graph to see its matches. Type `MCRIT` in the search box to see only this plugin's matches. **Render** shows the selected pair, and **Apply** copies the match into B. Placeholder names like `sub_140005480` are never copied.
 
-A quick sanity check: functions that have the same name on both sides should match themselves.
+Quick sanity check: functions with the same name on both sides should match each other.
 
 ![Screenshot of a session on the built-in server: the two binaries, MCRIT's matches ranked by similarity, and the log of the upload and match.](docs/session.png)
 
 ![Screenshot of a match in the graph view: blocks only the O2 build has in green, changed instructions in orange.](docs/graph-diff.png)
 
 > [!TIP]
-> For a session with MCRIT alone, remove the other providers under **Configuration**, then save the setup with **Save Current as Profile...** under **Profiles** in the same dialog, for the next Quick Setup. `Add Provider > MCRIT` adds it to a session you set up by hand.
+> For an MCRIT-only session, remove the other providers under **Configuration** and save it with **Save Current as Profile...**.
 
-## The built-in server
+## Built-in server or your own
 
-This is the default. MCRIT starts inside Binary Ninja the first time it is needed, which takes several seconds. It gives the same results as a standalone MCRIT 1.16 server.
+By default MCRIT runs inside Binary Ninja. The first start takes a few seconds, and it gives the same results as an MCRIT 1.16 server. It listens only on 127.0.0.1 and accepts only a token generated for each run.
 
-- Samples live in memory until Binary Ninja exits. To keep them, save the corpus with **Export Built-in Corpus...** and name the file under the **Built-in corpus** setting, which loads it at every start.
-- It knows the binaries in your sessions and any export you load. A session finds a binary already there and does not upload or index it again. For a corpus shared with others, use a server.
-- It runs in one process, listens only on 127.0.0.1, and accepts only a token generated for each run.
-- Stopping a session takes effect once the sample being indexed or matched is done.
+Samples are kept in memory until you quit. To keep them, run **Export Built-in Corpus...** (under `Plugins > MCRIT Similarity`), then set the file under **Built-in corpus** in Settings so it loads at every start. **Import Corpus into Built-in Server...** also loads exports from `mcrit client export`.
 
-### Saving the built-in corpus
+To use a server instead, open Settings, search for `mcrit_similarity`, and set:
 
-Under `Plugins > MCRIT Similarity`, or from the command palette:
+| Server | Server URL | Also set |
+|---|---|---|
+| Built-in (default) | `builtin` | nothing |
+| MCRIT API | `http://127.0.0.1:8000/` | nothing |
+| mcritweb | `https://<host>/api/` | Username and API token |
 
-| Command | What it does |
-|---|---|
-| Export Built-in Corpus... | Saves the built-in server's samples to a JSON file. |
-| Import Corpus into Built-in Server... | Loads such a file, or one written by `mcrit client export` on any MCRIT server. Samples already present are skipped. |
-
-Both work on the built-in server only. To browse a corpus by family and sample, or to upload binaries with a family and version, use the [MCRIT plugin](https://github.com/familiary/mcrit-plugin) sidebar against an MCRIT server.
-
-## Running an MCRIT server
-
-For a corpus that persists and is shared, the quickest server is [docker-mcrit](https://github.com/familiary/docker-mcrit):
-
-```bash
-git clone https://github.com/familiary/docker-mcrit && cd docker-mcrit
-chown -R 10001:10001 storage/mcritweb
-docker compose up -d
-```
-
-The first start builds both images and takes a while. The first account registered in the web interface becomes the administrator. The MCRIT API is then on `http://127.0.0.1:8000/` and [mcritweb](https://github.com/familiary/mcritweb) on `http://127.0.0.1:5000/api/`, both loopback only. An existing server works the same way with its URL.
+Then run `Plugins > MCRIT Similarity > Test Server Connection`. The quickest server is [docker-mcrit](https://github.com/familiary/docker-mcrit) (`docker compose up -d`, then the API is on port 8000 and mcritweb on 5000).
 
 > [!NOTE]
-> Through mcritweb, uploading samples needs a contributor or admin token, and mcritweb drops the matching parameters (MinHash threshold, PicHash size, LSH bands). Point the plugin at the direct API for those settings to apply.
+> mcritweb needs a contributor or admin token to upload, and it ignores the MinHash threshold, PicHash size and LSH bands. Use the direct API if you need those.
 
 ## Settings
 
-Under Settings > **MCRIT Binary Similarity**:
-
-| Setting | Meaning |
+| Setting | What it does |
 |---|---|
-| Server URL | `builtin` (the default), an MCRIT API URL, or mcritweb's `/api/` URL |
-| Username | `username` header for mcritweb |
-| API token | Moved into the system keychain on first use, after which the field reads empty. Enter a new token to replace it |
+| Server URL | `builtin`, an MCRIT API URL, or mcritweb's `/api/` URL |
+| Username, API token | For mcritweb. The token moves to the system keychain on first use, so the field then reads empty |
 | Request timeout | Seconds per HTTP request |
-| Built-in corpus | An MCRIT export file loaded when the built-in server starts |
+| Built-in corpus | Export file loaded when the built-in server starts |
 
-Each session also has options under **Configuration**: MinHash threshold, PicHash size, LSH bands, maximum candidates, library matches, uploads (with an optional family and version), and two opt-ins:
+Each session also has options under **Configuration**:
+- Matching: MinHash threshold, PicHash size, LSH bands, maximum candidates and library matches.
+- Uploads, with an optional family and version. These are on for local servers and off for remote ones, because an upload sends the binary's disassembly to the server.
+- **Apply corpus labels**: names an unnamed function after the target's MCRIT label.
+- **Query per node**: queries the corpus once for all of a function's incoming edges.
 
-- **Apply corpus labels**: when neither function has a real name, Apply names the function after the target's MCRIT label.
-- **Query per node**: with several incoming edges, query the corpus once and split the result per edge, instead of one MatcherVs per edge. Slower on large corpora; direct API only.
+Reports are cached under `<Binary Ninja user folder>/mcrit_similarity/smda_reports`. Delete that folder to clear the cache.
 
-To delete a stored token, run this in the Python console:
+## Troubleshooting
 
-```python
-SecretsProvider["SystemSecretsProvider"].delete_data("mcrit_similarity.api_token")
-```
+| Problem | Fix |
+|---|---|
+| `requires Binary Ninja Ultimate 6.0+` | Binary Similarity needs Ultimate. |
+| No results, or requests fail | Check the URL: mcritweb needs the trailing `/api/`, the direct API does not. Raise *Request timeout* for slow uploads. |
+| `403` | The token is wrong, or it can't upload. Uploads need contributor or admin rights. |
+| `applied different matching parameters` | mcritweb ignored your matching settings. Use the direct API. |
+| Certificate errors with a private CA | Set `REQUESTS_CA_BUNDLE` before starting Binary Ninja. |
+| No matches across architectures | Expected: MCRIT only matches within one architecture. |
+| Render says `no SMDA report is cached` | Run the session again. |
+| `the module named mcrit at … is something else` | A plugin folder named `mcrit` hides the package. Rename it. |
+| A Configuration option has no effect | Binary Ninja 6.0 only applies options set in the dialog that added MCRIT. Remove MCRIT, add it again, then set the options. |
 
-## How it works
-
-Each binary is exported to an SMDA report from Binary Ninja's analysis and looked up on the server by the report's SHA256. For PE files that is the hash of the mapped image, which can differ from the file's own hash, so a sample already on the server under its file hash is uploaded again. MCRIT's MatcherVs then matches the pair, and only the matched functions are fetched.
-
-**Uploads.** An unknown sample is uploaded only when *persist samples* is on. It is on by default for local servers and always on for the built-in one. For remote servers it is off, because an upload sends the binary's disassembly to that server; turn it on per session when you mean to.
-
-**Scores.** MCRIT's 0–100 score maps to Binary Ninja's 0–255. A tie with another candidate halves the confidence, a lead of 10 points or more keeps it, and a PicHash match gets full confidence only when no other function shares that PicHash. A result is named after the target's MCRIT label when the target has no symbol.
-
-**Rendering.** The two functions are aligned by PicBlock hash, and leftover blocks are paired by instruction similarity. Only the instructions that differ are marked, and functions that are identical stay unpainted. This works in the Graph and Linear views for every view type the selector offers: Disassembly, Low/Medium/High Level IL, and Pseudo C, Objective-C and Rust.
-
-**Cache.** SMDA reports are cached under `<Binary Ninja user folder>/mcrit_similarity/smda_reports` (512 MiB or 1000 files, least recently used removed first). After a restart, reports for binaries up to 64 MiB reload in the background once analysis finishes. Delete the folder to clear it.
-
-## Security
-
-- The API token is kept in the system keychain and never logged. Where no keychain is available, the log says so and the token stays in Binary Ninja's settings.
-- A token is only sent over HTTPS, or HTTP to a loopback address. Redirects and credentials in the URL are refused.
-- Certificates are verified. For a private CA, set `REQUESTS_CA_BUNDLE` before starting Binary Ninja.
-- Uploads to remote servers are opt-in.
-
-To report a vulnerability, see [SECURITY.md](SECURITY.md).
+Also see Binary Ninja's [similarity guide](https://docs.binary.ninja/guide/similarity.html#troubleshooting). For anything else, [open an issue](https://github.com/r0ny123/mcrit-binja-similarity/issues/new/choose). Report security issues as described in [SECURITY.md](SECURITY.md).
 
 ## Headless
 
-```python
-from binaryninja import SimilarityProviderType, SimilaritySession
-
-provider_type = SimilarityProviderType["MCRIT"]
-provider = provider_type.create(provider_type.get_default_settings())
-session = SimilaritySession()
-session.add_provider(provider)
-# add nodes, session.graph.add_edge(a, b), then session.run()
-```
-
-`session.run()` returns at once; wait on `completion.is_finished` as in the [official example](https://docs.binary.ninja/guide/similarity.html#python-and-headless-usage). [`examples/headless_mcrit.py`](examples/headless_mcrit.py) is a complete script that uses the server configured in Settings:
+[`examples/headless_mcrit.py`](examples/headless_mcrit.py) runs a session from a script, using the server set in Settings:
 
 ```bash
 PYTHONPATH="/Applications/Binary Ninja.app/Contents/Resources/python" \
     .venv/bin/python examples/headless_mcrit.py reference-binary match-binary
 ```
-
-## Troubleshooting
-
-Binary Ninja's [similarity troubleshooting guide](https://docs.binary.ninja/guide/similarity.html#troubleshooting) covers the session side. For this plugin:
-
-| Symptom | Fix |
-|---|---|
-| Log says `MCRIT Similarity requires Binary Ninja Ultimate 6.0+` | Binary Similarity needs Ultimate. |
-| No results, or requests fail | Check the URL: mcritweb needs the trailing `/api/`, the direct API does not. Raise *Request timeout* for slow uploads. |
-| `403` | The token is missing or wrong (Test Server Connection says which), or it cannot upload. Uploads need contributor or admin rights; if both samples are already on the server, turning *persist samples* off also works. |
-| `MCRIT applied different matching parameters than requested` | The server, usually mcritweb, ignored or capped your MinHash threshold, PicHash size or LSH bands. Use the direct API to keep them. |
-| No matches between different architectures | Expected: MCRIT matches within one architecture. |
-| Render says `no SMDA report is cached` after a restart | Run the session again; reports reload once analysis finishes. |
-| `cannot import the mcrit package: the module named mcrit at … is something else` | A plugin folder named `mcrit` hides the package. Rename it, for example to `mcrit-plugin`. |
-| A session option changed under Configuration has no effect | Binary Ninja 6.0 only passes on options changed in the same dialog that added MCRIT. Select MCRIT, **Remove Provider**, **Add Provider**, change the options, then close the dialog. |
-| Two sets of MCRIT settings | The **MCRIT** group belongs to the MCRIT plugin; this plugin's is **MCRIT Binary Similarity**. |
-
-For anything else, [open an issue](https://github.com/r0ny123/mcrit-binja-similarity/issues/new/choose).
 
 ## Development
 
@@ -221,24 +135,12 @@ For anything else, [open an issue](https://github.com/r0ny123/mcrit-binja-simila
 python -m venv .venv && source .venv/bin/activate
 python -m pip install -e ".[dev]"
 ruff format . && ruff check . && ty check
-python -m pytest tests
+python -m pytest tests                                                  # stub API, no license needed
+MCRIT_TEST_REAL_BINARYNINJA=1 python -m pytest tests                    # real headless Binary Ninja
+MCRIT_TEST_REAL_BINARYNINJA=1 MCRIT_TEST_E2E=1 python -m pytest tests -m e2e   # plus a throwaway MCRIT server
 ```
 
-The default suite runs against a stub of the Binary Ninja API and needs no license. To run it against a real headless Binary Ninja, which also analyses the zlib builds in `tests/fixtures/`:
-
-```bash
-python "/Applications/Binary Ninja.app/Contents/Resources/scripts/install_api.py"  # with the venv active
-MCRIT_TEST_REAL_BINARYNINJA=1 python -m pytest tests
-```
-
-The end-to-end tests also start a throwaway MCRIT server (in memory, no MongoDB) on a loopback port and run real sessions:
-
-```bash
-MCRIT_TEST_REAL_BINARYNINJA=1 MCRIT_TEST_E2E=1 python -m pytest tests -m e2e
-```
-
-- `MCRIT_E2E_SERVER_URL` uses a server you run instead. The tests reset it with `POST /respawn`, so never point it at data you want to keep.
-- `MCRIT_E2E_STORAGE=mongodb` runs against MCRIT's deployed shape, MongoDB plus a worker (`MCRIT_E2E_MONGO_HOST`, `MCRIT_E2E_MONGO_PORT`, `MCRIT_E2E_MONGO_DB`).
+For the real runs, link Binary Ninja's API into the venv first (`scripts/install_api.py` in its install folder). `MCRIT_E2E_SERVER_URL` points the e2e tests at your own server, and they reset it, so never use one with data you care about. `MCRIT_E2E_STORAGE=mongodb` runs them on MongoDB instead.
 
 Maintained by [r0ny123](https://github.com/r0ny123). Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
 
