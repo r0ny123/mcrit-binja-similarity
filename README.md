@@ -72,7 +72,7 @@ Quick sanity check: functions with the same name on both sides should match each
 
 ## Built-in server or your own
 
-By default MCRIT runs inside Binary Ninja. The first start takes a few seconds, and it gives the same results as an MCRIT 1.16 server. It listens only on 127.0.0.1 and accepts only a token generated for each run.
+By default MCRIT runs inside Binary Ninja. The first start takes a few seconds, and it gives the same results as an MCRIT 1.18 server. It listens only on 127.0.0.1 and accepts only a token generated for each run.
 
 Samples are kept in memory until you quit. To keep them, run **Export Built-in Corpus...** (under `Plugins > MCRIT Similarity`), then set the file under **Built-in corpus** in Settings so it loads at every start. **Import Corpus into Built-in Server...** also loads exports from `mcrit client export`.
 
