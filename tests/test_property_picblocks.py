@@ -224,3 +224,26 @@ def test_large_functions_take_the_positional_fallback(monkeypatch):
     # Positional pairing scores each leftover once; the greedy pass would score every pair.
     assert len(scored) <= len(source)
     assert elapsed < 5.0, f"alignment of 140x140 blocks took {elapsed:.2f}s"
+
+
+ESCAPED = st.text(alphabet="0123456789abcdef?", max_size=80)
+
+
+@PROPERTY
+@given(ESCAPED, ESCAPED.filter(bool))
+def test_the_lcs_prefilter_never_changes_a_ratio(left, right):
+    from difflib import SequenceMatcher
+
+    plain = SequenceMatcher(None, left, right, autojunk=False).ratio() if left else 0.0
+    ratio = picblocks._ratio(picblocks._scorer(right), left)
+    # Callers only use ratios at or above the threshold, and those must be exact.
+    if plain >= picblocks._CHANGED_RATIO or ratio >= picblocks._CHANGED_RATIO:
+        assert ratio == plain
+    # The bound is the true LCS, which caps difflib's matching blocks.
+    table = [[0] * (len(right) + 1) for _ in range(len(left) + 1)]
+    for i, a in enumerate(left):
+        for j, b in enumerate(right):
+            table[i + 1][j + 1] = (
+                table[i][j] + 1 if a == b else max(table[i][j + 1], table[i + 1][j])
+            )
+    assert picblocks._lcs_length(left, right) == table[-1][-1]
