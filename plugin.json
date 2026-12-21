@@ -30,7 +30,7 @@
             "mcrit==1.18.0"
         ]
     },
-    "version": "0.3.0",
+    "version": "0.4.0",
     "author": "Rony",
     "minimumbinaryninjaversion": 10601
 }
