@@ -112,12 +112,35 @@ def _scorer(right: str) -> SequenceMatcher:
     return matcher
 
 
+@functools.lru_cache(maxsize=4096)
+def _positions(text: str) -> dict[str, int]:
+    masks: dict[str, int] = {}
+    for index, char in enumerate(text):
+        masks[char] = masks.get(char, 0) | 1 << index
+    return masks
+
+
+def _lcs_length(left: str, right: str) -> int:
+    # Bit-parallel LCS (Allison-Dix/Hyyro): one big-int step per character of ``left``.
+    masks = _positions(right)
+    full = (1 << len(right)) - 1
+    row = full
+    for char in left:
+        matched = row & masks.get(char, 0)
+        row = ((row + matched) | (row - matched)) & full
+    return len(right) - row.bit_count()
+
+
 def _ratio(matcher: SequenceMatcher, left: str) -> float:
     if not left:
         return 0.0
     matcher.set_seq1(left)
-    # Both are cheap upper bounds on ratio(), so either falling short settles it.
+    # Cheap upper bounds on ratio(), so any falling short settles it. The matching blocks are a
+    # common subsequence, so the LCS bound is exact and saves most full ratio() calls.
     if matcher.real_quick_ratio() < _CHANGED_RATIO or matcher.quick_ratio() < _CHANGED_RATIO:
+        return 0.0
+    right = matcher.b  # ty: ignore[missing-attribute]
+    if 2 * _lcs_length(left, right) < _CHANGED_RATIO * (len(left) + len(right)):
         return 0.0
     return matcher.ratio()
 

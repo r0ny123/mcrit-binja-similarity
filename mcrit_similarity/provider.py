@@ -74,8 +74,7 @@ def _has_default_name(function) -> bool:
     return function.view.get_symbol_at(function.start) is None
 
 
-def _target_has_default_name(node: SimilaritySessionNode, result: int) -> bool:
-    match = node.get_result(result)
+def _target_has_default_name(node: SimilaritySessionNode, match) -> bool:
     neighbor = _node_by_id(node, match.target.node_id) if match is not None else None
     target = neighbor.get_entity_function(match.target.entity_id) if neighbor is not None else None
     return target is not None and _has_default_name(target)
@@ -465,12 +464,12 @@ class McritProvider(SimilarityProvider):
 
     def perform_apply(self, node, entity, result) -> SimilarityApplyStatus:
         function = node.get_entity_function(entity)
+        match = node.get_result(result) if function is not None else None
         # A real target name is what the default apply should copy.
-        if function is None or not _target_has_default_name(node, result):
+        if function is None or not _target_has_default_name(node, match):
             return super().perform_apply(node, entity, result)
         enabled = self._current_config().apply_corpus_labels
-        match = node.get_result(result) if enabled else None
-        label = self._label(match.target) if match is not None else ""
+        label = self._label(match.target) if enabled and match is not None else ""
         view = function.view
         start = function.start
         unnamed = view.get_symbol_at(start) is None
