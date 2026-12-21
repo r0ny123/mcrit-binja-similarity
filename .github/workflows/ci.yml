@@ -6,6 +6,8 @@ on:
   pull_request:
   # The release workflow runs these checks on the tagged commit before publishing.
   workflow_call:
+  # The Dependabot pins workflow starts a run on the commit it pushes to a pull request.
+  workflow_dispatch:
 
 permissions:
   contents: read
