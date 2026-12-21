@@ -53,7 +53,7 @@ Binary Ninja **Ultimate** 6.0, build 10601 or newer. Binary Similarity is an Ult
 2. Install the Python packages. Open the command palette (`Cmd+P` / `Ctrl+P`), run `Install python3 module`, and enter one package per line:
 
    ```text
-   smda==5.0.2
+   smda==7.0.0
    requests
    mcrit==1.16.0
    ```

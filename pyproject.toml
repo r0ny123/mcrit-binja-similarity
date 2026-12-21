@@ -13,7 +13,7 @@ license = "GPL-3.0-only"
 license-files = ["LICENSE"]
 authors = [{ name = "Rony" }]
 dependencies = [
-    "smda==6.0.0",
+    "smda==7.0.0",
     "requests",
     "mcrit==1.16.0",
 ]
