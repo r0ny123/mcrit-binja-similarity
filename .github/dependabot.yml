@@ -8,8 +8,8 @@ updates:
       actions:
         patterns:
           - "*"
-  # Bumps the pins in pyproject.toml and requirements.txt; CI fails until plugin.json
-  # and the README's install list match.
+  # Bumps the pins in pyproject.toml and requirements.txt; the Dependabot pins workflow
+  # copies each bump to plugin.json and the README's install list.
   - package-ecosystem: pip
     directory: /
     schedule:
