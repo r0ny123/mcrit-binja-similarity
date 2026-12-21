@@ -162,6 +162,17 @@ def test_the_real_server_spawns_no_processes_and_prints_no_progress(running):
         assert sys.modules[name].tqdm.tqdm.keywords == {"disable": True}
 
 
+def test_the_real_server_uses_the_fast_storage_copy(running):
+    import inspect
+    import re
+
+    storage = sys.modules["mcrit.storage.MemoryStorage"]
+    # The patch swaps the module's deepcopy, so it silently does nothing if mcrit stops importing
+    # it by name.
+    assert re.search(r"^from copy import .*\bdeepcopy\b", inspect.getsource(storage), re.M)
+    assert storage.deepcopy.__name__ == "fast_copy"
+
+
 def test_an_older_mcrit_is_refused(fresh, monkeypatch):
     config = pytest.importorskip("mcrit.config.McritConfig")
     monkeypatch.setattr(config.McritConfig, "VERSION", "1.15.9")

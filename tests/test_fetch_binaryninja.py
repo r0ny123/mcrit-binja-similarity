@@ -137,12 +137,19 @@ def test_errors_never_carry_the_serial_or_the_link(tmp_path, service, message):
     assert SERIAL not in str(error.value) and "k=v" not in str(error.value)
 
 
-def test_main_masks_the_serial_before_printing_anything(tmp_path, capsys, monkeypatch):
+def test_main_masks_the_license_before_printing_anything(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(fetch, "_open", FakeService(build=[TimeoutError("timed out")]))
     monkeypatch.setattr(fetch.time, "sleep", lambda _: None)
-    env = {"GITHUB_ACTIONS": "true", "BN_LICENSE_B64": _b64([USER])}
+    user = {**USER, "product": "Binary Ninja Ultimate", "email": "a@b.c", "count": 1}
+    env = {"GITHUB_ACTIONS": "true", "BN_LICENSE_B64": _b64([user])}
     assert fetch.main(["--output", str(tmp_path / "bn.zip")], env) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == f"::add-mask::{SERIAL}"
+    assert lines[:2] == [f"::add-mask::{SERIAL}", "::add-mask::a@b.c"]
     assert lines[-1].startswith("saved ")
     assert all(SERIAL not in line and "k=v" not in line for line in lines[1:])
+
+
+def test_a_license_field_that_cannot_be_masked_stops_the_run(tmp_path, capsys):
+    env = {"GITHUB_ACTIONS": "true", "BN_LICENSE_B64": _b64([{**USER, "name": "a\nb"}])}
+    assert fetch.main(["--output", str(tmp_path / "bn.zip")], env) == 1
+    assert "a\nb" not in capsys.readouterr().out
