@@ -11,7 +11,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Requires `smda` 7.0.0 and `mcrit` 1.18.0. The built-in server now gives the same results as an MCRIT 1.18 server.
 - The built-in server uploads and matches faster on large binaries (bash vs bash: upload 17 s to 11 s, matching 4.4 s to 1.4 s).
-- Diff colouring compares blocks byte by byte instead of hex digit by digit, which makes it about 9x faster on large functions. A few borderline blocks can now be painted differently.
 - Writing SMDA reports to the disk cache takes half as long.
 
 ## [0.3.0] - 2026-10-31

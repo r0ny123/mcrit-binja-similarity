@@ -10,7 +10,7 @@ from difflib import SequenceMatcher
 
 # Below this ratio two escaped blocks are unrelated rather than a changed version of each other.
 _CHANGED_RATIO = 0.5
-# Character comparisons (product of both sides' escaped lengths, ~1 ms per million) allowed
+# Character comparisons (product of both sides' escaped lengths, ~10 ms per million) allowed
 # before falling back to positional pairing, so a render callback cannot stall the UI thread.
 _FUZZY_WORK_BUDGET = 40_000_000
 
@@ -105,24 +105,17 @@ def hash_smda_function(
     return hashed
 
 
-@functools.lru_cache(maxsize=4096)
-def _bytes(escaped: str) -> tuple[str, ...]:
-    # Compared per escaped byte, not per hex digit: with only 17 distinct symbols SequenceMatcher
-    # tries nearly every position pair, and nibble matches across byte boundaries mean nothing.
-    return tuple(escaped[i : i + 2] for i in range(0, len(escaped), 2))
-
-
 def _scorer(right: str) -> SequenceMatcher:
     # SequenceMatcher caches its analysis of the second sequence, so keep one per target block.
     matcher = SequenceMatcher(None, autojunk=False)
-    matcher.set_seq2(_bytes(right))
+    matcher.set_seq2(right)
     return matcher
 
 
 def _ratio(matcher: SequenceMatcher, left: str) -> float:
     if not left:
         return 0.0
-    matcher.set_seq1(_bytes(left))
+    matcher.set_seq1(left)
     # Both are cheap upper bounds on ratio(), so either falling short settles it.
     if matcher.real_quick_ratio() < _CHANGED_RATIO or matcher.quick_ratio() < _CHANGED_RATIO:
         return 0.0
