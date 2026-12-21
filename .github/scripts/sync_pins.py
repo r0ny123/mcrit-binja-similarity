@@ -24,9 +24,14 @@ def synced(root=ROOT):
     changes = {}
     for file, pattern in PATTERNS.items():
         old = text = (root / file).read_text(encoding="utf-8")
+        missing = []
         for pin in pins:
             regex = pattern.format(name=re.escape(pin.split("==")[0]))
-            text = re.sub(regex, lambda m, pin=pin: m[1] + pin + m[2], text, flags=re.M)
+            text, found = re.subn(regex, lambda m, pin=pin: m[1] + pin + m[2], text, flags=re.M)
+            if not found:
+                missing.append(pin)
+        if missing:
+            sys.exit(f"{file}: no line to update for {', '.join(missing)}")
         if text != old:
             changes[file] = text
     return changes

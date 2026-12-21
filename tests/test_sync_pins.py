@@ -82,3 +82,10 @@ def test_names_that_share_a_prefix_are_left_alone(repo):
     _bump(repo, _pin("mcrit"), "mcrit==99.0.0")
     sync.main([], repo)
     assert "\n   mcrit-plugin==1.0\n" in readme.read_text()
+
+
+def test_a_pin_with_no_line_to_update_fails_loudly(repo):
+    readme = repo / "README.md"
+    readme.write_text(readme.read_text().replace("\n   smda==", "\n  smda=="))
+    with pytest.raises(SystemExit, match="README.md: no line to update for smda=="):
+        sync.synced(repo)
