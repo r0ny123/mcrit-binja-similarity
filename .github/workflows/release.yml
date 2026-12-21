@@ -45,7 +45,10 @@ jobs:
             tag="$GITHUB_REF_NAME"
           else
             tag="v$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
-            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --silent 2>/dev/null; then
+            # A plain assignment, so an API error fails the step instead of reading as "not tagged".
+            released="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" \
+              --jq "any(.[]; .ref == \"refs/tags/$tag\")")"
+            if [[ "$released" == true ]]; then
               echo "$tag is already released"
               tag=""
             fi

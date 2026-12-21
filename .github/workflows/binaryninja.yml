@@ -324,11 +324,13 @@ jobs:
               os.remove(path)
 
   # A version bump pushed to main is released once its whole stable matrix has passed; any other
-  # push finds its version already tagged and stops there.
+  # run finds its version already tagged and stops there. A stable-only manual run retries one.
   release:
     name: Release
     needs: [test, e2e-mongodb]
-    if: github.event_name == 'push' && needs.test.result == 'success' && needs.e2e-mongodb.result == 'success'
+    if: >-
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.channel == 'stable'))
+      && needs.test.result == 'success' && needs.e2e-mongodb.result == 'success'
     permissions:
       contents: write
     uses: ./.github/workflows/release.yml
