@@ -258,7 +258,7 @@ jobs:
     services:
       mongo:
         # MongoDB 8.0+ refuses to start on the runners' Linux 6.19+ kernel (SERVER-121912).
-        image: mongo:7.0
+        image: mongo:7.0@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
         ports:
           # Not the default port: a self-hosted runner may run a MongoDB of its own, and the
           # tests call POST /respawn, which empties the whole database.
