@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import logging
 import os
@@ -23,8 +24,6 @@ _HASH_CHUNK = 16 * 1024 * 1024
 # at ~15 ms + ~90 ms. Larger binaries wait for the session to run.
 _COLD_MAX_RAW_BYTES = 4 * 1024 * 1024
 _COLD_MAX_STORED_BYTES = 768 * 1024
-# session_id -> sha256 of the file, or "" when it is too large to hash on the UI thread.
-_COLD_SHA256 = LockedCache(max_items=SESSION_CACHE_ITEMS)
 # (session_id, raw length) -> sha256 of the file bytes. Raw bytes do not change while a file
 # stays open, so it is hashed once per process instead of on every export and preload.
 _RAW_SHA256 = LockedCache(max_items=SESSION_CACHE_ITEMS)
@@ -33,7 +32,6 @@ _COLD_MISSES = LockedCache(max_items=SESSION_CACHE_ITEMS)
 # session_id -> key of its last export. A later export under another key means analysis
 # changed in this process, so the disk copy of the earlier analysis must not stand in.
 _EXPORTED_KEYS = LockedCache(max_items=SESSION_CACHE_ITEMS)
-_DISK_FOLDER = LockedCache()
 
 
 def _resolve_disk_folder() -> Path | None:
@@ -45,8 +43,7 @@ def _resolve_disk_folder() -> Path | None:
     return Path(root) / "mcrit_similarity" / "smda_reports" if root else None
 
 
-def _disk_folder() -> Path | None:
-    return _DISK_FOLDER.get_or_set("folder", _resolve_disk_folder, cache_empty=True)
+_disk_folder = functools.cache(_resolve_disk_folder)
 
 
 def _raw_sha256(raw) -> str:
@@ -57,9 +54,10 @@ def _raw_sha256(raw) -> str:
     return digest.hexdigest()
 
 
-def _raw_sha256_cached(bv) -> str:
+def _raw_sha256_cached(bv, max_bytes: int | None = None) -> str:
+    """The file's sha256, or "" when there is no file data or it is over ``max_bytes``."""
     raw = bv.file.raw
-    if raw is None or raw.length <= 0:
+    if raw is None or raw.length <= 0 or (max_bytes is not None and raw.length > max_bytes):
         return ""
     key = (bv.file.session_id, raw.length)
     return _RAW_SHA256.get_or_set(key, lambda: _raw_sha256(raw))
@@ -67,17 +65,8 @@ def _raw_sha256_cached(bv) -> str:
 
 def _view_cache_key(bv) -> tuple[str, int] | None:
     """Content key for a view's report, or None when there is no file data to identify it by."""
-    raw = bv.file.raw
-    if raw is None or raw.length <= 0:
-        return None
-    return _raw_sha256_cached(bv), len(bv.functions)
-
-
-def _cold_sha256(bv) -> str:
-    raw = bv.file.raw
-    if raw is None or not 0 < raw.length <= _COLD_MAX_RAW_BYTES:
-        return ""
-    return _raw_sha256_cached(bv)
+    sha256 = _raw_sha256_cached(bv)
+    return (sha256, len(bv.functions)) if sha256 else None
 
 
 def cached_report(bv) -> object | None:
@@ -85,7 +74,7 @@ def cached_report(bv) -> object | None:
     session = bv.file.session_id
     key = REPORT_KEYS.get(session)
     if key is None:
-        sha256 = _COLD_SHA256.get_or_set(session, lambda: _cold_sha256(bv))
+        sha256 = _raw_sha256_cached(bv, _COLD_MAX_RAW_BYTES)
         if not sha256:
             return None
         key = (sha256, len(bv.functions))
@@ -139,8 +128,6 @@ def _preload(bv) -> None:
     if folder is None or REPORT_KEYS.get(session) is not None:
         return
     sha256 = _raw_sha256_cached(bv)
-    if raw.length <= _COLD_MAX_RAW_BYTES:
-        _COLD_SHA256.set(session, sha256)
     key = (sha256, len(bv.functions))
     report = REPORTS.get(key)
     if report is None:
@@ -189,7 +176,9 @@ def _build_report(bv) -> object:
     # Capstone often cannot decode a few malware bytes; that is a skip, not a failed export.
     logging.getLogger("smda.export.Exporter").setLevel(logging.ERROR)
 
-    report = exportBinaryView(bv)
+    # The export builds an object per instruction; cyclic GC passes during it cost ~15%.
+    with diskcache._gc_paused():
+        report = exportBinaryView(bv)
     filename = os.path.basename(bv.file.original_filename or bv.file.filename or "")
     if filename:
         report.filename = filename

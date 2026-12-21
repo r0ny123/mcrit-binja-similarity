@@ -17,7 +17,6 @@ import requests
 
 from mcrit_similarity.errors import McritAuthError, McritHttpError, McritUnavailableError
 
-_SUCCESS = {"successful"}
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 # MCRIT looks up each id separately, so keep single requests bounded.
 _FUNCTION_BATCH = 500
@@ -49,15 +48,6 @@ def is_loopback(url: str) -> bool:
     return urlparse(url).hostname in _LOOPBACK_HOSTS
 
 
-def _normalize_server(url: str) -> str:
-    url = (url or "").strip()
-    if not url:
-        raise McritUnavailableError("MCRIT server URL is empty")
-    if not url.endswith("/"):
-        url += "/"
-    return url
-
-
 class McritClient:
     def __init__(
         self,
@@ -66,7 +56,10 @@ class McritClient:
         username: str | None = None,
         timeout: float | None = 30,
     ) -> None:
-        self.mcrit_server = _normalize_server(mcrit_server)
+        url = (mcrit_server or "").strip()
+        if not url:
+            raise McritUnavailableError("MCRIT server URL is empty")
+        self.mcrit_server = url if url.endswith("/") else url + "/"
         try:
             parsed = urlparse(self.mcrit_server)
             valid = parsed.scheme in ("http", "https") and bool(parsed.hostname)
@@ -80,7 +73,7 @@ class McritClient:
             raise McritAuthError(
                 "Do not put credentials in the server URL; use the Username and API token settings."
             )
-        if apitoken and parsed.scheme == "http" and not is_loopback(self.mcrit_server):
+        if apitoken and parsed.scheme == "http" and parsed.hostname not in _LOOPBACK_HOSTS:
             raise McritAuthError(
                 f"Cannot transmit API token over unencrypted HTTP to non-loopback host '{parsed.hostname}'. "
                 "Use HTTPS to protect credentials."
@@ -137,14 +130,14 @@ class McritClient:
         if status in (404, 410):
             return None
         if status == 400:
-            error_detail = "Bad Request"
+            detail = "Bad Request"
             try:
                 body = response.json()
                 if isinstance(body, dict):
-                    error_detail = body.get("message") or body.get("error") or str(body)
+                    detail = body.get("message") or body.get("error") or str(body)
             except Exception:
-                error_detail = getattr(response, "text", None) or error_detail
-            raise McritHttpError(f"MCRIT rejected request (HTTP 400): {str(error_detail)[:500]}")
+                detail = getattr(response, "text", None) or detail
+            raise McritHttpError(f"MCRIT rejected request (HTTP 400): {str(detail)[:500]}")
         if status >= 500:
             raise McritHttpError(f"MCRIT server error HTTP {status}")
         if status not in (200, 202):
@@ -154,18 +147,20 @@ class McritClient:
             payload = response.json()
         except ValueError as exc:
             raise McritHttpError("MCRIT returned a non-JSON body") from exc
-        if isinstance(payload, dict) and payload.get("status") == "failed":
+        if not isinstance(payload, dict):
+            return payload
+        if payload.get("status") == "failed":
             data = payload.get("data")
             detail = payload.get("message") or (
                 data.get("message") if isinstance(data, dict) else None
             )
             raise McritHttpError(f"MCRIT reported a failure: {detail or 'no details'}")
-        if isinstance(payload, dict) and payload.get("status") in _SUCCESS:
-            return payload.get("data")
-        if isinstance(payload, dict) and "data" in payload:
-            # 202 job envelopes sometimes omit status=successful
-            return payload.get("data")
-        return payload
+        # 202 job envelopes sometimes omit status=successful
+        return (
+            payload.get("data")
+            if payload.get("status") == "successful" or "data" in payload
+            else payload
+        )
 
     def get_version(self) -> str | None:
         data = self._request("GET", "version", retry=True)
@@ -189,13 +184,11 @@ class McritClient:
         data = self._request("GET", f"jobs/{job_id}", retry=True)
         return data if isinstance(data, dict) else None
 
-    def get_result(self, result_id: str, compact: bool = False) -> Any:
-        query = "?compact=True" if compact else ""
-        return self._request("GET", f"results/{result_id}{query}", retry=True)
+    def get_result(self, result_id: str) -> Any:
+        return self._request("GET", f"results/{result_id}", retry=True)
 
-    def get_result_for_job(self, job_id: str, compact: bool = False) -> Any:
-        query = "?compact=True" if compact else ""
-        return self._request("GET", f"jobs/{job_id}/result{query}", retry=True)
+    def get_result_for_job(self, job_id: str) -> Any:
+        return self._request("GET", f"jobs/{job_id}/result", retry=True)
 
     def get_jobs(self, method: str, sample_id: int) -> list[dict[str, Any]]:
         """Every job of ``method`` whose first argument is ``sample_id``."""
@@ -276,13 +269,10 @@ def _matching_params(
     band_matches_required: int | None,
     force_recalculation: bool,
 ) -> dict[str, Any]:
-    params: dict[str, Any] = {}
-    if minhash_threshold is not None:
-        params["minhash_score"] = minhash_threshold
-    if pichash_size is not None:
-        params["pichash_size"] = pichash_size
-    if band_matches_required is not None:
-        params["band_matches_required"] = band_matches_required
-    if force_recalculation:
-        params["force_recalculation"] = True
-    return params
+    params = {
+        "minhash_score": minhash_threshold,
+        "pichash_size": pichash_size,
+        "band_matches_required": band_matches_required,
+        "force_recalculation": True if force_recalculation else None,
+    }
+    return {key: value for key, value in params.items() if value is not None}

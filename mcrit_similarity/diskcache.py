@@ -7,9 +7,9 @@ between processes, so it cannot identify a report across restarts.
 from __future__ import annotations
 
 import contextlib
+import functools
 import gc
 import gzip
-import io
 import json
 import os
 import re
@@ -32,6 +32,7 @@ MAX_FILES = 1000
 _STALE_TEMP_SECONDS = 24 * 60 * 60
 
 
+@functools.cache
 def _smda_version() -> str:
     import smda
 
@@ -97,16 +98,17 @@ def load(folder: Path, sha256: str) -> Any:
 def store(folder: Path, sha256: str, report: Any) -> None:
     path = report_path(folder, sha256)
     document = {**_header(sha256), "report": report.toDict()}
+    # One dumps and one write: json.dump streams thousands of small chunks through gzip.
+    data = json.dumps(document, separators=(",", ":")).encode()
     temp_name = None
     try:
         folder.mkdir(parents=True, exist_ok=True)
         fd, temp_name = tempfile.mkstemp(dir=folder, prefix=".", suffix=".tmp")
         with (
             os.fdopen(fd, "wb") as raw,
-            gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=1) as compressed,
-            io.TextIOWrapper(compressed, encoding="utf-8") as out,
+            gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=1) as out,
         ):
-            json.dump(document, out, separators=(",", ":"))
+            out.write(data)
         # Same-directory rename is atomic, so readers see the old file or the whole new one.
         os.replace(temp_name, path)
         temp_name = None

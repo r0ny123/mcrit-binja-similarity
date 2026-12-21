@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mcrit_similarity.builtin import BUILTIN, is_builtin
 
@@ -21,6 +21,9 @@ NUMBER_RANGES = {
     "band_matches_required": (1, 64),
     "max_results": (1, 50),
 }
+
+_STRINGS = ("username", "api_token", "family", "version", "builtin_corpus")
+_FLAGS = ("include_library", "persist_samples", "apply_corpus_labels", "query_per_node")
 
 GROUP = "mcrit_similarity"
 PROVIDER_SETTINGS_ID = "mcrit-similarity"
@@ -70,9 +73,7 @@ def _as_bool(value: object, default: bool) -> bool:
 
 
 def _as_str(value: object, default: str = "") -> str:
-    if value is None:
-        return default
-    return str(value)
+    return default if value is None else str(value)
 
 
 def config_from_values(
@@ -84,19 +85,9 @@ def config_from_values(
         server = BUILTIN
     elif not server.endswith("/"):
         server += "/"
-    return ProviderConfig(
-        server=server,
-        username=_as_str(values.get("username"), base.username).strip(),
-        api_token=_as_str(values.get("api_token"), base.api_token).strip(),
-        **{
-            key: _as_int(values.get(key), getattr(base, key), *limits)
-            for key, limits in NUMBER_RANGES.items()
-        },
-        include_library=_as_bool(values.get("include_library"), base.include_library),
-        persist_samples=_as_bool(values.get("persist_samples"), base.persist_samples),
-        apply_corpus_labels=_as_bool(values.get("apply_corpus_labels"), base.apply_corpus_labels),
-        query_per_node=_as_bool(values.get("query_per_node"), base.query_per_node),
-        family=_as_str(values.get("family"), base.family).strip(),
-        version=_as_str(values.get("version"), base.version).strip(),
-        builtin_corpus=_as_str(values.get("builtin_corpus"), base.builtin_corpus).strip(),
-    )
+    text = {key: _as_str(values.get(key), getattr(base, key)).strip() for key in _STRINGS}
+    flags = {key: _as_bool(values.get(key), getattr(base, key)) for key in _FLAGS}
+    numbers = {
+        key: _as_int(values.get(key), getattr(base, key), *r) for key, r in NUMBER_RANGES.items()
+    }
+    return replace(base, server=server, **text, **flags, **numbers)

@@ -59,16 +59,14 @@ def _target_functions(
     client: McritClient, server: str, function_ids: list[int]
 ) -> dict[int, tuple[int, str]]:
     """(offset, corpus label) per function id; one request covers every uncached id."""
-    missing = [fid for fid in function_ids if FUNCTION_OFFSETS.get((server, fid)) is None]
+    known = {fid: FUNCTION_OFFSETS.get((server, fid)) for fid in function_ids}
+    missing = [fid for fid, found in known.items() if found is None]
     if missing:
         for fid, found in target_functions(client.get_functions_by_ids(missing)).items():
             FUNCTION_OFFSETS.set((server, fid), found)
-    known: dict[int, tuple[int, str]] = {}
-    for fid in function_ids:
-        found = FUNCTION_OFFSETS.get((server, fid))
-        if found is not None:
-            known[fid] = found
-    return known
+            if fid in known:
+                known[fid] = found
+    return {fid: found for fid, found in known.items() if found is not None}
 
 
 def _has_default_name(function) -> bool:
@@ -78,25 +76,20 @@ def _has_default_name(function) -> bool:
 
 def _target_has_default_name(node: SimilaritySessionNode, result: int) -> bool:
     match = node.get_result(result)
-    if match is None:
-        return False
-    neighbor = _node_by_id(node, match.target.node_id)
-    if neighbor is None:
-        return False
-    target = neighbor.get_entity_function(match.target.entity_id)
+    neighbor = _node_by_id(node, match.target.node_id) if match is not None else None
+    target = neighbor.get_entity_function(match.target.entity_id) if neighbor is not None else None
     return target is not None and _has_default_name(target)
 
 
 def _entities(node: SimilaritySessionNode) -> list[Entity]:
-    collected: list[Entity] = []
-    for entity_id in node.entities:
-        info = node.get_entity(entity_id)
-        # Only functions can carry a match: BN plans more entity types (data, types), and
-        # indexing those by address would pair them with functions.
-        if info is None or info.type is not SimilarityEntityType.SimilarityEntityFunction:
-            continue
-        collected.append(Entity(entity_id, info.address, info.name))
-    return collected
+    infos = ((entity_id, node.get_entity(entity_id)) for entity_id in node.entities)
+    # Only functions can carry a match: BN plans more entity types (data, types), and
+    # indexing those by address would pair them with functions.
+    return [
+        Entity(entity_id, info.address, info.name)
+        for entity_id, info in infos
+        if info is not None and info.type is SimilarityEntityType.SimilarityEntityFunction
+    ]
 
 
 class _Stopped(Exception):
@@ -242,19 +235,6 @@ class McritProvider(SimilarityProvider):
         query = SimilaritySessionCompletionQuery.for_node(node.id).with_provider(self.id)
         completion.set_progress(query, value)
 
-    def _scale_progress(
-        self,
-        completion: SimilaritySessionCompletion,
-        node: SimilaritySessionNode,
-        start: float,
-        end: float,
-    ) -> Callable[[float], None]:
-        def _set(fraction: float) -> None:
-            clamped = max(0.0, min(1.0, fraction))
-            self._progress(completion, node, start + (end - start) * clamped)
-
-        return _set
-
     def _sample(self, client, config, report, should_stop, on_progress=None):
         return self._samples.get_or_set(
             (config.server, report.sha256),
@@ -359,7 +339,9 @@ class McritProvider(SimilarityProvider):
                 raise _Stopped
 
         def span(start: float, end: float) -> Callable[[float], None]:
-            return self._scale_progress(completion, to_node, start, end)
+            return lambda fraction: self._progress(
+                completion, to_node, start + (end - start) * max(0.0, min(1.0, fraction))
+            )
 
         advance(0.02)
         from_report = export_smda_report(from_view, should_stop=should_stop)

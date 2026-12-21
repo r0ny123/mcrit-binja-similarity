@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 
 from mcrit_similarity import LOGGER_NAME
@@ -9,6 +10,7 @@ from mcrit_similarity import LOGGER_NAME
 _python_logger = logging.getLogger(LOGGER_NAME)
 
 
+@functools.cache
 def _bn_logger():
     try:
         from binaryninja import Logger
@@ -26,17 +28,7 @@ def _log(bn_method: str, level: int, message: str) -> None:
         _python_logger.log(level, message)
 
 
-def log_info(message: str) -> None:
-    _log("log_info", logging.INFO, message)
-
-
-def log_warn(message: str) -> None:
-    _log("log_warn", logging.WARNING, message)
-
-
-def log_error(message: str) -> None:
-    _log("log_error", logging.ERROR, message)
-
-
-def log_debug(message: str) -> None:
-    _log("log_debug", logging.DEBUG, message)
+log_info = functools.partial(_log, "log_info", logging.INFO)
+log_warn = functools.partial(_log, "log_warn", logging.WARNING)
+log_error = functools.partial(_log, "log_error", logging.ERROR)
+log_debug = functools.partial(_log, "log_debug", logging.DEBUG)

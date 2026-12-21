@@ -82,14 +82,12 @@ def register_global_settings() -> None:
             "description": (
                 "builtin (MCRIT inside Binary Ninja), or an MCRIT server or mcritweb URL."
             ),
-            "ignore": ["SettingsProjectScope", "SettingsResourceScope"],
         },
         "username": {
             "title": "Username",
             "type": "string",
             "default": "",
             "description": "Username header sent to mcritweb.",
-            "ignore": ["SettingsProjectScope", "SettingsResourceScope"],
         },
         SECRET_KEY: {
             "title": "API token",
@@ -97,7 +95,6 @@ def register_global_settings() -> None:
             "default": "",
             "description": "mcritweb API token. Stored in the system keychain; the field is cleared once moved there.",
             "hidden": True,
-            "ignore": ["SettingsProjectScope", "SettingsResourceScope"],
         },
         "timeout": {
             "title": "Request timeout",
@@ -106,7 +103,6 @@ def register_global_settings() -> None:
             "minValue": NUMBER_RANGES["timeout"][0],
             "maxValue": NUMBER_RANGES["timeout"][1],
             "description": "HTTP timeout in seconds.",
-            "ignore": ["SettingsProjectScope", "SettingsResourceScope"],
         },
         "builtin_corpus": {
             "title": "Built-in corpus",
@@ -117,10 +113,10 @@ def register_global_settings() -> None:
                 "with Export Built-in Corpus or written by mcrit client export."
             ),
             "uiSelectionAction": "file",
-            "ignore": ["SettingsProjectScope", "SettingsResourceScope"],
         },
     }
     for key, properties in declarations.items():
+        properties = {**properties, "ignore": ["SettingsProjectScope", "SettingsResourceScope"]}
         if not settings.register_setting(f"{GROUP}.{key}", json.dumps(properties)):
             log_error(f"Failed to register {GROUP}.{key}")
     _migrate_token(settings, SecretsProvider)
@@ -156,26 +152,15 @@ def global_defaults() -> ProviderConfig:
     settings = Settings()
     token = _migrate_token(settings, SecretsProvider)
     values = {
-        "server": settings.get_string(f"{GROUP}.server")
-        if settings.contains(f"{GROUP}.server")
-        else DEFAULT_SERVER,
-        "username": (
-            settings.get_string(f"{GROUP}.username")
-            if settings.contains(f"{GROUP}.username")
-            else ""
-        ),
-        "api_token": token,
-        "timeout": (
-            settings.get_integer(f"{GROUP}.timeout")
-            if settings.contains(f"{GROUP}.timeout")
-            else DEFAULT_TIMEOUT
-        ),
-        "builtin_corpus": (
-            settings.get_string(f"{GROUP}.builtin_corpus")
-            if settings.contains(f"{GROUP}.builtin_corpus")
-            else ""
-        ),
+        key: _read_setting(settings, key, type_name, default)
+        for key, type_name, default in (
+            ("server", "string", DEFAULT_SERVER),
+            ("username", "string", ""),
+            ("timeout", "number", DEFAULT_TIMEOUT),
+            ("builtin_corpus", "string", ""),
+        )
     }
+    values["api_token"] = token
     return config_from_values(values)
 
 

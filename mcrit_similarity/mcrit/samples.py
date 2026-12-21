@@ -4,48 +4,15 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any
 
 from mcrit_similarity.errors import McritError, McritUnavailableError
 from mcrit_similarity.log import log_info, log_warn
 from mcrit_similarity.mcrit.client import is_loopback
-from mcrit_similarity.mcrit.jobs import JobClient, StopFn, await_job, job_state, resolve_matches
-
-ProgressFn = Callable[[float], None]
-
+from mcrit_similarity.mcrit.jobs import ProgressFn, StopFn, await_job, job_state, resolve_matches
 
 _INDEX_METHOD = "updateMinHashesForSample"
-
-
-class SampleClient(JobClient, Protocol):
-    mcrit_server: str
-
-    def get_jobs(self, method: str, sample_id: int) -> list[dict[str, Any]]: ...
-
-    def get_sample_by_sha256(self, sample_sha256: str) -> dict[str, Any] | None: ...
-
-    def add_report(self, smda_report: Any) -> dict[str, Any]: ...
-
-    def request_matches_for_sample_vs(
-        self,
-        sample_id: int,
-        other_sample_id: int,
-        minhash_threshold: int | None = None,
-        pichash_size: int | None = None,
-        band_matches_required: int | None = None,
-        force_recalculation: bool = False,
-    ) -> Any: ...
-
-    def request_matches_for_sample(
-        self,
-        sample_id: int,
-        minhash_threshold: int | None = None,
-        pichash_size: int | None = None,
-        band_matches_required: int | None = None,
-        force_recalculation: bool = False,
-    ) -> Any: ...
 
 
 @dataclass(frozen=True)
@@ -73,7 +40,7 @@ def _indexes_sample(job: dict[str, Any], sample_id: int) -> bool:
     return isinstance(params, dict) and params.get("0") == sample_id
 
 
-def pending_index_job(client: SampleClient, sample_id: int) -> str | None:
+def pending_index_job(client, sample_id: int) -> str | None:
     """Id of a queued or running MinHash indexing job for exactly ``sample_id``."""
     # A server that ignores sample_ids returns every job of the method.
     states = set()
@@ -95,25 +62,13 @@ def pending_index_job(client: SampleClient, sample_id: int) -> str | None:
     return None
 
 
-def _await_indexing(
-    client: SampleClient,
-    sample_id: int,
-    job_id: str,
-    should_stop: StopFn | None,
-    on_progress: ProgressFn | None,
-) -> None:
+def _await_indexing(client, sample_id: int, job_id: str, should_stop, on_progress) -> None:
     started = time.monotonic()
     await_job(client, job_id, should_stop=should_stop, on_progress=on_progress)
     log_info(f"Sample {sample_id} indexed in {time.monotonic() - started:.1f}s")
 
 
-def _existing_sample(
-    client: SampleClient,
-    sample_info: dict[str, Any],
-    sha256: str,
-    should_stop: StopFn | None,
-    on_progress: ProgressFn | None,
-) -> SampleRef:
+def _existing_sample(client, sample_info, sha256: str, should_stop, on_progress) -> SampleRef:
     sample_id = _sample_id(sample_info)
     job_id = pending_index_job(client, sample_id)
     if job_id:
@@ -123,7 +78,7 @@ def _existing_sample(
 
 
 def ensure_sample(
-    client: SampleClient,
+    client,
     smda_report: Any,
     *,
     persist: bool,
@@ -173,7 +128,7 @@ def ensure_sample(
 
 
 def match_sample_vs(
-    client: SampleClient,
+    client,
     own_sample_id: int,
     other_sample_id: int,
     *,
@@ -194,7 +149,7 @@ def match_sample_vs(
 
 
 def match_sample_corpus(
-    client: SampleClient,
+    client,
     own_sample_id: int,
     *,
     minhash_threshold: int | None,
