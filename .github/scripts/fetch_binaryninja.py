@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import errno
 import http.client
 import json
 import os
@@ -128,9 +129,14 @@ def _retry[T](action: Callable[[], T], what: str, sleep: Callable[[float], None]
                 raise FetchError(f"{what} failed: HTTP {error.code}") from None
         except LOCAL_ERRORS:
             raise
+        except http.client.InvalidURL:
+            # Its message quotes the signed query.
+            raise FetchError(f"{what} failed: the download link is malformed") from None
         # URLError, timeouts, resets, TLS errors and Truncated are OSErrors; IncompleteRead and
         # a bad status line are HTTPExceptions. None of their messages carry the URL.
         except (OSError, http.client.HTTPException) as error:
+            if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+                raise
             if attempt == ATTEMPTS:
                 reason = getattr(error, "reason", None) or error
                 raise FetchError(f"{what} failed: {reason}") from None
@@ -169,6 +175,8 @@ def download(
         message = result.get("message") if isinstance(result, dict) else None
         raise FetchError(f"the download service refused: {message or 'no reason given'}")
     link = result["url"]
+    if not isinstance(link, str) or not link.startswith("https://"):
+        raise FetchError("the download service answered with a link that is not https")
     name = Path(urllib.parse.urlparse(link).path).name or f"binaryninja-{target}"
     path = output / name if output.is_dir() else output
     partial = path.with_name(path.name + ".part")
@@ -229,6 +237,11 @@ def install(archive: Path, directory: Path) -> Path:
         if link.is_symlink() or link.is_file():
             link.unlink()
         link.symlink_to(target)
+    # Each target was checked alone; one link can still lead through another, so check where
+    # every link ends up now that all of them exist.
+    for name, _ in links:
+        if not _inside(directory, name.rstrip("/")):
+            raise FetchError(f"{archive.name} has a link out of the install: {name}")
     root = directory / "binaryninja"
     if not (root / "python" / "binaryninja").is_dir():
         raise FetchError(f"{archive.name} did not unpack to {root} with its Python API")

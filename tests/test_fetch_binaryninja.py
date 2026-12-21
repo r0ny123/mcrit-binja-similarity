@@ -1,6 +1,7 @@
 """The CI script that downloads Binary Ninja for a license serial, without the network."""
 
 import base64
+import errno
 import http.client
 import importlib.util
 import io
@@ -173,6 +174,27 @@ def test_download_gives_up_after_every_attempt(tmp_path):
     assert service.urls.count(LINK) == fetch.ATTEMPTS
 
 
+def test_a_malformed_link_is_reported_without_its_query(tmp_path):
+    service = FakeService(build=[http.client.InvalidURL(f"URL can't contain spaces {LINK}")])
+    with pytest.raises(fetch.FetchError, match="malformed") as error:
+        fetch.download(SERIAL, "linux", False, tmp_path, service, lambda _: None)
+    assert "k=v" not in str(error.value)
+
+
+def test_a_link_that_is_not_https_is_refused(tmp_path):
+    service = FakeService(reply={"ok": True, "url": "ftp://example/bn.zip?k=v"})
+    with pytest.raises(fetch.FetchError, match="not https") as error:
+        fetch.download(SERIAL, "linux", False, tmp_path, service, lambda _: None)
+    assert "k=v" not in str(error.value)
+
+
+def test_a_full_disk_is_not_retried(tmp_path):
+    service = FakeService(build=[OSError(errno.ENOSPC, "No space left on device")])
+    with pytest.raises(OSError):
+        fetch.download(SERIAL, "linux", False, tmp_path, service, lambda _: None)
+    assert service.urls.count(LINK) == 1
+
+
 def test_download_does_not_retry_a_refusal(tmp_path):
     forbidden = urllib.error.HTTPError(LINK, 403, "Forbidden", Message(), None)
     service = FakeService(build=[forbidden])
@@ -240,10 +262,18 @@ def test_install_refuses_unsafe_paths(tmp_path, member):
         fetch.install(archive, tmp_path / "opt")
 
 
-@pytest.mark.parametrize("target", [b"/etc/passwd", b"../../../outside"])
-def test_install_refuses_links_out_of_the_install(tmp_path, target):
+@pytest.mark.parametrize(
+    "links",
+    [
+        [("binaryninja/lib.so", b"/etc/passwd")],
+        [("binaryninja/lib.so", b"../../../outside")],
+        # Each is inside when checked alone; together b leads out through a.
+        [("binaryninja/b", b"a/../.."), ("binaryninja/a", b"..")],
+    ],
+)
+def test_install_refuses_links_out_of_the_install(tmp_path, links):
     archive = tmp_path / "bn.zip"
-    _zip(archive, [API, ("binaryninja/lib.so", 0o120777, target)])
+    _zip(archive, [API, *((name, 0o120777, target) for name, target in links)])
     with pytest.raises(fetch.FetchError, match="link out"):
         fetch.install(archive, tmp_path / "opt")
 
