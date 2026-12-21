@@ -1,16 +1,18 @@
 name: Release
 
-# Pushing a tag vX.Y.Z publishes the GitHub release for it. The tag must match the version in
-# pyproject.toml, plugin.json and mcrit_similarity/__init__.py, and CHANGELOG.md must have a dated
-# section for it; that section becomes the release notes.
+# Publishes vX.Y.Z when the Binary Ninja workflow has passed on a version bump pushed to main
+# (it calls this workflow), or when someone pushes the tag by hand. The version in pyproject.toml, plugin.json
+# and mcrit_similarity/__init__.py must agree, and CHANGELOG.md must have a dated section for it;
+# that section, plus GitHub's list of merged pull requests, becomes the release notes.
 on:
   push:
     tags: ["v*"]
+  workflow_call:
 
 permissions:
   contents: read
 
-# One release at a time; a second tag waits instead of racing the first.
+# One release at a time; a second run waits instead of racing the first.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -20,6 +22,8 @@ jobs:
     name: Check version and changelog
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,21 +35,42 @@ jobs:
         with:
           python-version: "3.12"
 
+      # From main, the version in pyproject.toml is released once; later runs find its tag.
+      - name: Pick the tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="v$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --silent 2>/dev/null; then
+              echo "$tag is already released"
+              tag=""
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
       - name: Check version and changelog
-        run: python .github/scripts/release_notes.py "$GITHUB_REF_NAME"
+        if: steps.tag.outputs.tag != ''
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: python .github/scripts/release_notes.py "$TAG"
 
   validate:
     name: CI
     needs: notes
+    if: needs.notes.outputs.tag != ''
     uses: ./.github/workflows/ci.yml
 
   publish:
     name: Publish release
-    needs: validate
+    needs: [notes, validate]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: write # create the GitHub release
+      contents: write # create the tag and the GitHub release
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,14 +83,19 @@ jobs:
           python-version: "3.12"
 
       - name: Write release notes
-        run: python .github/scripts/release_notes.py "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+        env:
+          TAG: ${{ needs.notes.outputs.tag }}
+        run: python .github/scripts/release_notes.py "$TAG" > "$RUNNER_TEMP/notes.md"
 
       # Releases are immutable once published, so everything is checked before this step.
+      # --target creates the tag on the tested commit when it does not exist yet; the pull
+      # request list GitHub appends is grouped by .github/release.yml.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.notes.outputs.tag }}
         run: |
           prerelease=()
-          case "$GITHUB_REF_NAME" in *-*) prerelease=(--prerelease) ;; esac
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
-            --notes-file "$RUNNER_TEMP/notes.md" "${prerelease[@]}"
+          case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" --generate-notes "${prerelease[@]}"

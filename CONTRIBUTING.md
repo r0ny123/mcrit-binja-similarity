@@ -15,6 +15,6 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Whil
 
 1. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, add a new empty `## [Unreleased]` above it, and update the comparison links at the bottom.
 2. Set `X.Y.Z` as the version in `pyproject.toml`, `plugin.json` and `mcrit_similarity/__init__.py`, and merge to `main`.
-3. Tag the merged commit `vX.Y.Z` and push the tag. The release workflow checks the tag against those three versions and the changelog, runs the CI checks, and publishes the GitHub release with that changelog section as its notes. Releases are immutable, so a mistake needs a new patch version.
+3. That's it: once the Binary Ninja integration matrix passes on the merged commit, it tags `vX.Y.Z` and publishes the GitHub release. The notes are that changelog section followed by GitHub's list of merged pull requests (grouped by `.github/release.yml`). Pushing the tag by hand does the same, after the CI checks. Releases are immutable, so a mistake needs a new patch version.
 
 The plugin is a client of MCRIT, either an MCRIT server or the built-in one. Problems in matching results themselves usually belong to [MCRIT](https://github.com/familiary/mcrit/issues), and problems in disassembly to [SMDA](https://github.com/danielplohmann/smda/issues).
