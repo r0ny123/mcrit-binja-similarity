@@ -144,7 +144,7 @@ MCRIT_TEST_REAL_BINARYNINJA=1 python -m pytest tests                    # real h
 MCRIT_TEST_REAL_BINARYNINJA=1 MCRIT_TEST_E2E=1 python -m pytest tests -m e2e   # plus a throwaway MCRIT server
 ```
 
-For the real runs, link Binary Ninja's API into the venv first (`scripts/install_api.py` in its install folder). `MCRIT_E2E_SERVER_URL` points the e2e tests at your own server, and they reset it, so never use one with data you care about. `MCRIT_E2E_STORAGE=mongodb` runs them on MongoDB instead.
+For the real runs, link Binary Ninja's API into the venv first (`scripts/install_api.py` in its install folder). `MCRIT_E2E_SERVER_URL` points the e2e tests at your own server, and they reset it, so never use one with data you care about. `MCRIT_E2E_STORAGE=mongodb` runs them on MongoDB instead. With `MALPEDIA_API` and `MCRIT_API_KEY` set, they also check match accuracy on two Malpedia families against mcrit.malpedia.io; the samples go to a temporary folder only.
 
 Maintained by [r0ny123](https://github.com/r0ny123). Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
 
