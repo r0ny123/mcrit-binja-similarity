@@ -21,7 +21,7 @@ dependencies = [
 [project.optional-dependencies]
 # Pinned so a new release can't turn CI red on its own; Dependabot bumps them together.
 # hypothesis also changes how it generates examples between releases.
-dev = ["pytest==9.2.0", "ruff==0.17.8", "ty==1.5.0", "hypothesis==6.170.14"]
+dev = ["pytest==9.2.0", "ruff==0.17.8", "ty==1.5.0", "hypothesis==6.177.1"]
 
 [tool.ruff]
 target-version = "py312"
