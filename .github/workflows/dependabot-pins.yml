@@ -25,26 +25,26 @@ jobs:
     # that can push.
     if: >-
       github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.actor == 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.head_ref, 'dependabot/pip/')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: write
-      actions: write
+      contents: write # push the synced pins to the PR branch
+      actions: write # dispatch CI on the new commit
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.head_ref }}
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
-      - name: Sync pins
+      - name: Sync dependency pins
         id: sync
         run: |
           python .github/scripts/sync_pins.py
@@ -53,6 +53,7 @@ jobs:
       - name: Commit and push
         if: steps.sync.outputs.changed == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           HEAD_REF: ${{ github.head_ref }}
         run: |
           git config user.name "github-actions[bot]"
@@ -60,6 +61,7 @@ jobs:
           # [dependabot skip] lets Dependabot still rebase the PR, dropping this commit; the
           # rebase runs this workflow again.
           git commit -am "build(deps): copy the pin bump to plugin.json and the README [dependabot skip]"
+          gh auth setup-git
           git push origin "HEAD:refs/heads/$HEAD_REF"
 
       - name: Run CI on the new commit
