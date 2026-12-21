@@ -429,7 +429,7 @@ def test_an_unresponsive_server_fails_the_visit_without_hanging(
             session = _run_edges(provider, [(reference_node, target_node)])
         elapsed = time.monotonic() - started
         assert elapsed < 5 * short_request_timeout, f"the visit hung for {elapsed:.1f}s"
-        assert "MCRIT request failed" in caplog.text
+        assert "raise Request timeout" in caplog.text
         assert not _results(target_node)
     finally:
         _forget_servers()

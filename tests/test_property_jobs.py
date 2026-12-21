@@ -83,8 +83,10 @@ def test_progress_callbacks_stay_a_fraction(timeline):
 
 
 def test_failed_and_terminated_raise(sleeps):
-    with pytest.raises(McritJobError, match="failed: boom"):
+    with pytest.raises(McritJobError, match="failed on the server: boom"):
         await_job(FakeClient([FAILED]), "j1")
+    with pytest.raises(McritJobError, match="see the MCRIT worker's log"):
+        await_job(FakeClient([{**FAILED, "last_error": None}]), "j1")
     with pytest.raises(McritJobError, match="terminated"):
         await_job(FakeClient([TERMINATED]), "j1")
 

@@ -9,7 +9,7 @@ from typing import Any
 
 from mcrit_similarity.errors import McritError, McritUnavailableError
 from mcrit_similarity.log import log_info, log_warn
-from mcrit_similarity.mcrit.client import is_loopback
+from mcrit_similarity.mcrit.client import URL_HINT, is_loopback
 from mcrit_similarity.mcrit.jobs import ProgressFn, StopFn, await_job, job_state, resolve_matches
 
 _INDEX_METHOD = "updateMinHashesForSample"
@@ -98,6 +98,11 @@ def ensure_sample(
     if existing is not None:
         return _existing_sample(client, existing, sha256, should_stop, on_progress)
     if not persist:
+        # A wrong URL answers 404 for every sample, so tell that apart from a missing sample.
+        if client.get_version() is None:
+            raise McritUnavailableError(
+                f"{client.mcrit_server} is not an MCRIT API URL. {URL_HINT}"
+            )
         raise McritError(
             f"Sample {sha256[:12]}… is not on the MCRIT server {client.mcrit_server}; enable Persist samples "
             "in the MCRIT provider settings to upload it"

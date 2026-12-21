@@ -54,6 +54,10 @@ class FakeClient:
         self.add_existed = False
         self.vs_payload = None
         self.match_result = None
+        self.version: str | None = "1.18.0"
+
+    def get_version(self):
+        return self.version
 
     def get_jobs(self, method, sample_id):
         self.job_queries.append((method, sample_id))
@@ -131,6 +135,13 @@ def test_ensure_uploads_and_waits_for_minhash():
 def test_ensure_requires_persist():
     client = FakeClient()
     with pytest.raises(McritError, match="enable Persist samples"):
+        ensure_sample(client, Report("cc"), persist=False)
+
+
+def test_a_wrong_url_is_not_reported_as_a_missing_sample():
+    client = FakeClient()
+    client.version = None
+    with pytest.raises(McritError, match="not an MCRIT API URL"):
         ensure_sample(client, Report("cc"), persist=False)
 
 
