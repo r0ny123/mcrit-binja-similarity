@@ -231,14 +231,6 @@ python "/Applications/Binary Ninja.app/Contents/Resources/scripts/install_api.py
 MCRIT_TEST_REAL_BINARYNINJA=1 python -m pytest tests
 ```
 
-On a Linux machine without Binary Ninja, such as a CI runner or a cloud session, download the build your license is for and link it into the venv. The script asks Binary Ninja's download service with the license's serial, so there is no download link to renew. `BN_LICENSE_B64` is the license file base64-encoded; the tests also read it from there:
-
-```bash
-export BN_LICENSE_B64="$(base64 -w0 license.dat)"
-python .github/scripts/fetch_binaryninja.py --output /tmp/binaryninja.zip --install /opt  # add --dev for the dev channel
-echo /opt/binaryninja/python > "$(python -c 'import site; print(site.getsitepackages()[0])')/binaryninja.pth"
-```
-
 The end-to-end tests also start a throwaway MCRIT server (in memory, no MongoDB) on a loopback port and run real sessions:
 
 ```bash
