@@ -10,6 +10,7 @@ on:
       - "requirements.txt"
       - "mcrit_similarity/**"
       - "tests/**"
+      - ".github/scripts/fetch_binaryninja.py"
       - ".github/workflows/binaryninja.yml"
   schedule:
     # Nightly, so the dev channel is checked as it changes.
@@ -90,7 +91,7 @@ jobs:
         id: config
         shell: bash
         env:
-          HAS_LICENSE: ${{ (matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || secrets.BN_LICENSE_B64) != '' }}
+          HAS_LICENSE: ${{ (matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || matrix.platform != 'linux-x64-headless' && secrets.BN_LICENSE_B64 || '') != '' }}
           PLATFORM: ${{ matrix.platform }}
           LICENSE_SECRET: ${{ matrix.license_secret }}
         run: |
@@ -124,7 +125,7 @@ jobs:
         if: steps.config.outputs.method != 'none'
         shell: python
         env:
-          BN_LICENSE_B64: ${{ matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || secrets.BN_LICENSE_B64 }}
+          BN_LICENSE_B64: ${{ matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || matrix.platform != 'linux-x64-headless' && secrets.BN_LICENSE_B64 || '' }}
         run: |
           import base64, json, os, sys
           entries = json.loads(base64.b64decode(os.environ["BN_LICENSE_B64"]))
@@ -143,7 +144,7 @@ jobs:
         if: steps.config.outputs.method != 'none'
         shell: bash
         env:
-          BN_LICENSE_B64: ${{ matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || secrets.BN_LICENSE_B64 }}
+          BN_LICENSE_B64: ${{ matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || matrix.platform != 'linux-x64-headless' && secrets.BN_LICENSE_B64 || '' }}
           BN_PLATFORM: ${{ matrix.bn_platform }}
           CHANNEL: ${{ matrix.channel }}
         run: |
@@ -212,7 +213,7 @@ jobs:
         if: steps.config.outputs.method != 'none'
         env:
           MCRIT_TEST_REAL_BINARYNINJA: "1"
-          BN_LICENSE_B64: ${{ matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || secrets.BN_LICENSE_B64 }}
+          BN_LICENSE_B64: ${{ matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || matrix.platform != 'linux-x64-headless' && secrets.BN_LICENSE_B64 || '' }}
         run: python -m pytest tests -p no:cacheprovider --tb=short
 
       # The headless license has no Binary Similarity; linux-x64 runs these in e2e-mongodb below.
@@ -222,7 +223,7 @@ jobs:
         env:
           MCRIT_TEST_REAL_BINARYNINJA: "1"
           MCRIT_TEST_E2E: "1"
-          BN_LICENSE_B64: ${{ matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || secrets.BN_LICENSE_B64 }}
+          BN_LICENSE_B64: ${{ matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || matrix.platform != 'linux-x64-headless' && secrets.BN_LICENSE_B64 || '' }}
         run: python -m pytest tests -m e2e -p no:cacheprovider --tb=short
 
       # Self-hosted runners keep the user site-packages between jobs.

@@ -1,9 +1,13 @@
 """The CI script that downloads Binary Ninja for a license serial, without the network."""
 
 import base64
+import http.client
 import importlib.util
 import io
 import json
+import os
+import ssl
+import sys
 import urllib.error
 import zipfile
 from email.message import Message
@@ -35,22 +39,32 @@ def _args(**overrides):
     return type("Args", (), values)()
 
 
-class FakeService:
-    """Answers the link request, then serves the build; failures are queued per URL kind."""
+class Response(io.BytesIO):
+    def __init__(self, content, length=None):
+        super().__init__(content)
+        self.headers = {"Content-Length": str(len(content) if length is None else length)}
 
-    def __init__(self, reply=None, content=b"x" * fetch.MIN_DOWNLOAD, failures=()):
+
+class FakeService:
+    """Answers the link request, then serves the build. Failures queue per request kind."""
+
+    def __init__(self, reply=None, content=b"x" * fetch.MIN_DOWNLOAD, link=(), build=()):
         self.reply = {"ok": True, "url": LINK} if reply is None else reply
         self.content = content
-        self.failures = list(failures)
+        self.failures = {"link": list(link), "build": list(build)}
         self.urls = []
 
     def __call__(self, url, timeout):
         self.urls.append(url)
-        if self.failures:
-            raise self.failures.pop(0)
-        if url.startswith(fetch.SERVICE):
-            return io.BytesIO(json.dumps(self.reply).encode())
-        return io.BytesIO(self.content)
+        kind = "link" if url.startswith(fetch.SERVICE) else "build"
+        if self.failures[kind]:
+            failure = self.failures[kind].pop(0)
+            if isinstance(failure, Response):
+                return failure
+            raise failure
+        if kind == "link":
+            return Response(json.dumps(self.reply).encode())
+        return Response(self.content)
 
 
 @pytest.mark.parametrize(
@@ -86,7 +100,11 @@ def test_license_file_from_the_headless_variable(tmp_path):
 
 @pytest.mark.parametrize(
     "env",
-    [{"BN_LICENSE_B64": "not base64!"}, {"BN_LICENSE_B64": _b64([FLOATING])}],
+    [
+        {"BN_LICENSE_B64": "not base64!"},
+        {"BN_LICENSE_B64": base64.b64encode(b"not json").decode()},
+        {"BN_LICENSE_B64": _b64([FLOATING])},
+    ],
 )
 def test_unusable_licenses_are_refused(env):
     with pytest.raises(fetch.FetchError):
@@ -119,24 +137,48 @@ def test_download_saves_the_build_under_its_own_name(tmp_path):
     assert not list(tmp_path.glob("*.part"))
 
 
-def test_download_retries_server_and_network_errors(tmp_path):
-    failures = [
+def test_download_retries_the_link_request(tmp_path):
+    link = [
         urllib.error.HTTPError(fetch.SERVICE, 502, "Bad Gateway", Message(), None),
         urllib.error.URLError("reset"),
     ]
-    service = FakeService(failures=failures)
+    service = FakeService(link=link)
     sleeps = []
     fetch.download(SERIAL, "linux", False, tmp_path / "bn.zip", service, sleeps.append)
-    assert sleeps == [2, 4]
+    assert sleeps == [5, 10]
     assert (tmp_path / "bn.zip").exists()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        Response(b"x" * 20_000, length=1_000_000),  # closed early, without an error
+        http.client.IncompleteRead(b"partial"),
+        ssl.SSLEOFError("EOF occurred in violation of protocol"),
+        TimeoutError("timed out"),
+    ],
+)
+def test_download_retries_a_broken_build_download(tmp_path, failure):
+    service = FakeService(build=[failure])
+    path = fetch.download(SERIAL, "linux", False, tmp_path, service, lambda _: None)
+    assert path.read_bytes() == service.content
+    assert service.urls.count(LINK) == 2
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_download_gives_up_after_every_attempt(tmp_path):
+    service = FakeService(build=[TimeoutError("timed out")] * fetch.ATTEMPTS)
+    with pytest.raises(fetch.FetchError, match="timed out"):
+        fetch.download(SERIAL, "linux", False, tmp_path, service, lambda _: None)
+    assert service.urls.count(LINK) == fetch.ATTEMPTS
 
 
 def test_download_does_not_retry_a_refusal(tmp_path):
     forbidden = urllib.error.HTTPError(LINK, 403, "Forbidden", Message(), None)
-    service = FakeService(failures=[forbidden])
+    service = FakeService(build=[forbidden])
     with pytest.raises(fetch.FetchError, match="HTTP 403"):
         fetch.download(SERIAL, "linux", False, tmp_path, service, lambda _: None)
-    assert len(service.urls) == 1
+    assert service.urls.count(LINK) == 1
 
 
 def test_download_reports_the_service_message_without_the_serial(tmp_path):
@@ -155,37 +197,72 @@ def test_download_refuses_an_error_page(tmp_path):
 
 def _zip(path, members):
     with zipfile.ZipFile(path, "w") as bundle:
-        for name, mode in members:
+        for name, mode, *content in members:
             info = zipfile.ZipInfo(name)
             info.external_attr = mode << 16
-            bundle.writestr(info, b"")
+            bundle.writestr(info, content[0] if content else b"")
 
 
-def test_install_unpacks_and_keeps_execute_bits(tmp_path):
+API = ("binaryninja/python/binaryninja/__init__.py", 0o100644)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no execute bits or symlinks")
+def test_install_keeps_execute_bits_and_symlinks(tmp_path):
     archive = tmp_path / "bn.zip"
     _zip(
         archive,
-        [("binaryninja/python/binaryninja/__init__.py", 0o644), ("binaryninja/binaryninja", 0o755)],
+        [
+            API,
+            ("binaryninja/binaryninja", 0o100755),
+            ("binaryninja/libQt6Core.so.6.8.0", 0o100644, b"ELF"),
+            ("binaryninja/libQt6Core.so.6", 0o120777, b"libQt6Core.so.6.8.0"),
+            ("binaryninja/python3/Qt/plugins", 0o120777, b"../../plugins"),
+        ],
     )
     root = fetch.install(archive, tmp_path / "opt")
     assert root == tmp_path / "opt" / "binaryninja"
     assert (root / "binaryninja").stat().st_mode & 0o111
+    assert not (root / "python" / "binaryninja" / "__init__.py").stat().st_mode & 0o111
+    link = root / "libQt6Core.so.6"
+    assert link.is_symlink() and os.readlink(link) == "libQt6Core.so.6.8.0"
+    assert link.read_bytes() == b"ELF"
+    assert os.readlink(root / "python3" / "Qt" / "plugins") == "../../plugins"
+    # Installing again over the same folder replaces the links.
+    assert fetch.install(archive, tmp_path / "opt") == root
+    assert link.is_symlink()
 
 
-@pytest.mark.parametrize("member", ["../evil", "/abs"])
+@pytest.mark.parametrize("member", ["../evil", "/abs", "binaryninja/../../evil"])
 def test_install_refuses_unsafe_paths(tmp_path, member):
     archive = tmp_path / "bn.zip"
-    _zip(archive, [(member, 0o644)])
+    _zip(archive, [API, (member, 0o100644)])
     with pytest.raises(fetch.FetchError, match="unsafe"):
         fetch.install(archive, tmp_path / "opt")
 
 
+@pytest.mark.parametrize("target", [b"/etc/passwd", b"../../../outside"])
+def test_install_refuses_links_out_of_the_install(tmp_path, target):
+    archive = tmp_path / "bn.zip"
+    _zip(archive, [API, ("binaryninja/lib.so", 0o120777, target)])
+    with pytest.raises(fetch.FetchError, match="link out"):
+        fetch.install(archive, tmp_path / "opt")
+
+
 def test_main_masks_the_serial_first_and_never_prints_it_or_the_link(tmp_path, capsys, monkeypatch):
-    service = FakeService(reply={"ok": False, "message": "nope"})
+    service = FakeService(build=[TimeoutError("timed out")])
     monkeypatch.setattr(fetch, "_open", service)
+    monkeypatch.setattr(fetch.time, "sleep", lambda _: None)
     env = {"GITHUB_ACTIONS": "true", "BN_LICENSE_B64": _b64([USER])}
-    assert fetch.main(["--output", str(tmp_path)], env) == 1
+    assert fetch.main(["--output", str(tmp_path)], env) == 0
+    assert LINK in service.urls
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == f"::add-mask::{SERIAL}"
-    assert all(SERIAL not in line and LINK not in line for line in lines[1:])
-    assert lines[-1] == "::error::the download service refused: nope"
+    assert lines[-1].startswith("saved ")
+    assert all(SERIAL not in line and "k=v" not in line for line in lines[1:])
+
+
+def test_main_reports_a_refusal_as_an_error(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(fetch, "_open", FakeService(reply={"ok": False, "message": "nope"}))
+    env = {"GITHUB_ACTIONS": "true", "BN_LICENSE_B64": _b64([USER])}
+    assert fetch.main(["--output", str(tmp_path)], env) == 1
+    assert capsys.readouterr().out.splitlines()[-1] == "::error::the download service refused: nope"

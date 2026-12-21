@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import json
 import os
 import platform as host_platform
 import shutil
+import stat
 import sys
 import time
 import urllib.error
@@ -36,12 +38,17 @@ SERVICE = "https://master.binary.ninja/headless-download"
 PLATFORMS = ("linux", "linux-arm", "macosx", "win64")
 # Anything smaller is an error page, not an installer.
 MIN_DOWNLOAD = 8192
-ATTEMPTS = 4
+# Five tries, 75 seconds apart in all, ride out a dropped connection or a brief outage.
+ATTEMPTS = 5
 EXPIRY_WARNING_DAYS = 30
 
 
 class FetchError(Exception):
     pass
+
+
+class Truncated(ConnectionError):
+    """The connection closed before the whole build arrived; worth another try."""
 
 
 def default_platform(system: str | None = None, machine: str | None = None) -> str:
@@ -64,7 +71,10 @@ def system_license_path() -> Path:
 
 def license_entry(text: str) -> dict:
     """The first license in a license.dat that is not floating; the service refuses those."""
-    data = json.loads(text)
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise FetchError("the license is not a license.dat (JSON)") from None
     for entry in data if isinstance(data, list) else [data]:
         if isinstance(entry, dict) and entry.get("type") != "Floating" and entry.get("serial"):
             return entry
@@ -104,6 +114,10 @@ def expiry_warning(entry: dict | None, now: float | None = None) -> str | None:
     return None
 
 
+# Problems on this machine, which another try would not fix.
+LOCAL_ERRORS = (FileNotFoundError, PermissionError, IsADirectoryError, NotADirectoryError)
+
+
 def _retry[T](action: Callable[[], T], what: str, sleep: Callable[[float], None]) -> T:
     """Retries network errors and server errors; a refusal from the service is final."""
     for attempt in range(1, ATTEMPTS + 1):
@@ -112,12 +126,16 @@ def _retry[T](action: Callable[[], T], what: str, sleep: Callable[[float], None]
         except urllib.error.HTTPError as error:
             if error.code < 500 or attempt == ATTEMPTS:
                 raise FetchError(f"{what} failed: HTTP {error.code}") from None
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+        except LOCAL_ERRORS:
+            raise
+        # URLError, timeouts, resets, TLS errors and Truncated are OSErrors; IncompleteRead and
+        # a bad status line are HTTPExceptions. None of their messages carry the URL.
+        except (OSError, http.client.HTTPException) as error:
             if attempt == ATTEMPTS:
-                reason = getattr(error, "reason", error)
+                reason = getattr(error, "reason", None) or error
                 raise FetchError(f"{what} failed: {reason}") from None
         log(f"{what} failed, retrying (attempt {attempt + 1} of {ATTEMPTS})")
-        sleep(2**attempt)
+        sleep(5 * 2 ** (attempt - 1))
     raise AssertionError("unreachable")
 
 
@@ -132,9 +150,10 @@ def download(
     dev: bool,
     output: Path,
     opener: Callable[[str, float], BinaryIO] | None = None,
-    sleep: Callable[[float], None] = time.sleep,
+    sleep: Callable[[float], None] | None = None,
 ) -> Path:
     opener = opener or _open
+    sleep = sleep or time.sleep
     query = urllib.parse.urlencode({"serial": serial, "dev": str(dev).lower(), "platform": target})
 
     def ask() -> bytes:
@@ -156,8 +175,14 @@ def download(
 
     def save() -> int:
         with opener(link, 600) as response, partial.open("wb") as file:
+            # read() returns short, without an error, when the server closes early.
             shutil.copyfileobj(response, file, 1 << 20)
-        return partial.stat().st_size
+            headers = getattr(response, "headers", None)
+            expected = headers.get("Content-Length") if headers is not None else None
+        size = partial.stat().st_size
+        if expected is not None and expected.isdigit() and size != int(expected):
+            raise Truncated(f"got {size} of {expected} bytes")
+        return size
 
     log(f"downloading {name}")
     size = _retry(save, f"downloading {name}", sleep)
@@ -169,21 +194,41 @@ def download(
     return path
 
 
+def _inside(directory: Path, path: str) -> bool:
+    root = os.path.realpath(directory)
+    return os.path.commonpath([root, os.path.realpath(os.path.join(root, path))]) == root
+
+
 def install(archive: Path, directory: Path) -> Path:
-    """Unpacks a Linux zip, which holds one binaryninja folder, into directory."""
+    """Unpacks a Linux zip, which holds one binaryninja folder, into directory.
+
+    zipfile on its own would drop the execute bits and write each symlink (the Qt libraries,
+    PySide6's plugins) as a text file, so both are restored here, links last.
+    """
     if not zipfile.is_zipfile(archive):
         raise FetchError(f"{archive.name} is not a zip; only Linux builds can be installed")
-    with zipfile.ZipFile(archive) as bundle:
-        for member in bundle.namelist():
-            if member.startswith("/") or ".." in Path(member).parts:
-                raise FetchError(f"{archive.name} has an unsafe path: {member}")
-        bundle.extractall(directory)
-    # zipfile drops the execute bits that the launcher and helpers need.
+    links = []
     with zipfile.ZipFile(archive) as bundle:
         for info in bundle.infolist():
+            if info.filename.startswith("/") or not _inside(directory, info.filename):
+                raise FetchError(f"{archive.name} has an unsafe path: {info.filename}")
             mode = info.external_attr >> 16
-            if mode & 0o111:
-                (directory / info.filename).chmod(mode & 0o7777)
+            if stat.S_ISLNK(mode):
+                links.append((info.filename, bundle.read(info).decode()))
+                continue
+            bundle.extract(info, directory)
+            if not info.is_dir() and mode & 0o111:
+                (directory / info.filename).chmod(stat.S_IMODE(mode))
+    for name, target in links:
+        link = directory / name.rstrip("/")
+        if os.path.isabs(target) or not _inside(
+            directory, os.path.join(os.path.dirname(name), target)
+        ):
+            raise FetchError(f"{archive.name} has a link out of the install: {name}")
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if link.is_symlink() or link.is_file():
+            link.unlink()
+        link.symlink_to(target)
     root = directory / "binaryninja"
     if not (root / "python" / "binaryninja").is_dir():
         raise FetchError(f"{archive.name} did not unpack to {root} with its Python API")
