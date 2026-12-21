@@ -17,6 +17,7 @@ import threading
 import types
 from dataclasses import dataclass
 
+from mcrit_similarity.diskcache import _gc_paused
 from mcrit_similarity.errors import McritUnavailableError
 from mcrit_similarity.log import log_error, log_info
 
@@ -113,12 +114,13 @@ def _start() -> Endpoint:
         from mcrit.server.application_routes import get_app
 
         _silence_progress_bars()
+        _fast_storage_copies()
     except ImportError as exc:
         raise McritUnavailableError(_import_problem(exc)) from exc
     # The in-request queue runs each job inside the request that submits it, on in-memory storage
     # that no lock protects, so one thread serves all requests.
     try:
-        server = create_server(get_app(), host="127.0.0.1", port=0, threads=1)
+        server = create_server(_gc_paused_app(get_app()), host="127.0.0.1", port=0, threads=1)
     except Exception as exc:
         # Binding the loopback port or building MCRIT's index can fail, e.g. in a sandbox.
         raise McritUnavailableError(f"The built-in MCRIT server could not start: {exc}") from exc
@@ -159,6 +161,31 @@ def _keep_logging_as_it_is() -> None:
     if not logging.root.handlers and logging.lastResort is not None:
         logging.root.addHandler(logging.lastResort)
     logging.getLogger("mcrit").setLevel(logging.WARNING)
+
+
+def _gc_paused_app(app):
+    # Uploads and matches allocate millions of objects; cyclic GC passes during them cost a third
+    # of an upload and half of a match. Reference counting still frees almost all of it.
+    def serve(environ, start_response):
+        with _gc_paused():
+            return app(environ, start_response)
+
+    return serve
+
+
+def _fast_storage_copies() -> None:
+    # MemoryStorage deep-copies every entry it hands out; for /bin/bash that is most of an upload
+    # and 80% of a match. A pickle round trip makes the same independent copy several times faster.
+    # A memo (which mcrit uses to leave out disassembly) still goes through deepcopy.
+    import copy
+    import pickle
+
+    def fast_copy(value, memo=None):
+        if memo:
+            return copy.deepcopy(value, memo)
+        return pickle.loads(pickle.dumps(value, pickle.HIGHEST_PROTOCOL))
+
+    setattr(importlib.import_module("mcrit.storage.MemoryStorage"), "deepcopy", fast_copy)
 
 
 def _silence_progress_bars() -> None:

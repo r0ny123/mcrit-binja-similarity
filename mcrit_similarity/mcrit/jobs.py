@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Any
 
 from mcrit_similarity.errors import McritJobError
 from mcrit_similarity.log import log_info
@@ -13,31 +13,16 @@ StopFn = Callable[[], bool]
 ProgressFn = Callable[[float], None]
 
 
-class JobClient(Protocol):
-    def get_job_data(self, job_id: str) -> dict[str, Any] | None: ...
-
-    def get_result(self, result_id: str, compact: bool = False) -> Any: ...
-
-    def get_result_for_job(self, job_id: str, compact: bool = False) -> Any: ...
-
-
 def _job_id_from(payload: Any) -> str | None:
-    if isinstance(payload, str) and payload:
-        return payload
-    if not isinstance(payload, dict):
+    if isinstance(payload, str):
+        return payload or None
+    if not isinstance(payload, dict) or (payload.get("matches") and payload.get("info")):
         return None
-    if payload.get("matches") and payload.get("info"):
-        return None
-    for key in ("job_id", "jobId"):
-        value = payload.get(key)
+    for value in (payload.get("job_id"), payload.get("jobId"), payload.get("_id")):
         if isinstance(value, str) and value:
             return value
     raw_id = payload.get("_id")
-    if isinstance(raw_id, str) and raw_id:
-        return raw_id
-    if isinstance(raw_id, dict) and "$oid" in raw_id:
-        return str(raw_id["$oid"])
-    return None
+    return str(raw_id["$oid"]) if isinstance(raw_id, dict) and "$oid" in raw_id else None
 
 
 def is_match_result(payload: Any) -> bool:
@@ -49,27 +34,11 @@ def job_failed(job: dict[str, Any]) -> bool:
     return job_state(job) == "failed" and job.get("result") is None
 
 
-def job_terminated(job: dict[str, Any]) -> bool:
-    return bool(job.get("terminated") or job.get("is_terminated"))
-
-
-def job_finished(job: dict[str, Any]) -> bool:
-    if job.get("result") is not None:
-        return True
-    if job.get("finished_at") is not None:
-        return True
-    return bool(job.get("is_finished"))
-
-
 def _job_progress(job: dict[str, Any]) -> float | None:
     progress = job.get("progress")
-    if isinstance(progress, (int, float)):
-        if progress < 0:
-            return None
-        if progress <= 1.0:
-            return float(progress)
-        return min(1.0, float(progress) / 100.0)
-    return None
+    if not isinstance(progress, (int, float)) or progress < 0:
+        return None
+    return float(progress) if progress <= 1.0 else min(1.0, float(progress) / 100.0)
 
 
 def job_state(job: dict[str, Any]) -> str:
@@ -88,7 +57,7 @@ def job_state(job: dict[str, Any]) -> str:
 
 
 def await_job(
-    client: JobClient,
+    client,
     job_id: str,
     *,
     should_stop: StopFn | None = None,
@@ -118,17 +87,15 @@ def await_job(
             time.sleep(sleep_s)
             continue
         missing_count = 0
-        if on_progress:
-            mapped = _job_progress(job)
-            if mapped is not None:
-                on_progress(mapped)
-        if job_terminated(job):
+        mapped = _job_progress(job) if on_progress else None
+        if on_progress and mapped is not None:
+            on_progress(mapped)
+        if job.get("terminated") or job.get("is_terminated"):
             raise McritJobError(f"MCRIT job {job_id} was terminated")
         if job_failed(job):
-            error = job.get("last_error") or "failed"
-            raise McritJobError(f"MCRIT job {job_id} failed: {error}")
-        if job_finished(job):
-            result_id = job.get("result")
+            raise McritJobError(f"MCRIT job {job_id} failed: {job.get('last_error') or 'failed'}")
+        result_id = job.get("result")
+        if result_id is not None or job.get("finished_at") is not None or job.get("is_finished"):
             if result_id is None:
                 via_job = client.get_result_for_job(job_id)
                 if via_job is not None:
@@ -153,7 +120,7 @@ def await_job(
 
 
 def resolve_matches(
-    client: JobClient,
+    client,
     payload: Any,
     *,
     should_stop: StopFn | None = None,
