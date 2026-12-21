@@ -15,7 +15,7 @@ authors = [{ name = "Rony" }]
 dependencies = [
     "smda==7.0.0",
     "requests",
-    "mcrit==1.16.0",
+    "mcrit==1.18.0",
 ]
 
 [project.optional-dependencies]

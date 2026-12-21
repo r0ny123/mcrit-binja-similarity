@@ -55,7 +55,7 @@ Binary Ninja **Ultimate** 6.0, build 10601 or newer. Binary Similarity is an Ult
    ```text
    smda==7.0.0
    requests
-   mcrit==1.16.0
+   mcrit==1.18.0
    ```
 
 3. Restart Binary Ninja. The log shows `Registered MCRIT Binary Similarity provider`.

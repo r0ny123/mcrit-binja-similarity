@@ -27,7 +27,7 @@
         "pip": [
             "smda==7.0.0",
             "requests",
-            "mcrit==1.16.0"
+            "mcrit==1.18.0"
         ]
     },
     "version": "0.3.0",
