@@ -28,16 +28,33 @@ class FetchError(Exception):
     pass
 
 
-def serial(license_b64: str) -> str:
+def _entries(license_b64: str) -> list:
     try:
         entries = json.loads(base64.b64decode(license_b64, validate=True))
     except ValueError:
         raise FetchError("BN_LICENSE_B64 is not a base64 license.dat") from None
-    for entry in entries if isinstance(entries, list) else [entries]:
+    return entries if isinstance(entries, list) else [entries]
+
+
+def serial(license_b64: str) -> str:
+    for entry in _entries(license_b64):
         # The service refuses floating licenses.
         if isinstance(entry, dict) and entry.get("type") != "Floating" and entry.get("serial"):
             return entry["serial"]
     raise FetchError("the license has no non-floating serial")
+
+
+def mask_license(license_b64: str) -> None:
+    """GitHub only redacts the secret's base64 form, so register every decoded field too, before
+    anything else prints. Masks last for the rest of the job, which the tests also run in."""
+    for entry in _entries(license_b64):
+        for key, value in entry.items() if isinstance(entry, dict) else ():
+            if not isinstance(value, str) or not value or key in ("product", "type"):
+                continue
+            # A workflow command is one line, so such a value could not be masked.
+            if "\n" in value or "\r" in value:
+                raise FetchError(f"license field {key!r} spans lines and cannot be masked")
+            print(f"::add-mask::{value}", flush=True)
 
 
 def _open(url, timeout):
@@ -101,7 +118,7 @@ def main(argv=None, env=None):
     try:
         key = serial(env.get("BN_LICENSE_B64", ""))
         if actions:
-            print(f"::add-mask::{key}", flush=True)
+            mask_license(env["BN_LICENSE_B64"])
         download(key, args.platform, args.dev, args.output)
     except (FetchError, OSError) as error:
         print(f"{'::error::' if actions else 'error: '}{error}", flush=True)

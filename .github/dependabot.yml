@@ -14,3 +14,6 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      dev-tools:
+        patterns: ["pytest", "ruff", "ty", "hypothesis"]

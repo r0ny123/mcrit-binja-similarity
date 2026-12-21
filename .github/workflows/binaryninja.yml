@@ -112,7 +112,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # setup-binary-ninja links the API into this interpreter's user site-packages.
       - name: Set up Python
         if: steps.config.outputs.method != 'none'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -125,27 +124,9 @@ jobs:
         if: steps.config.outputs.method != 'none'
         run: python -m pip install -e ".[dev]"
 
-      # The secret is base64, so GitHub only redacts that form; register every decoded field too,
-      # before anything that reads the license runs. A workflow command is one line, so a value
-      # with a line break is refused, never printed.
-      - name: Mask license fields
-        if: steps.config.outputs.method != 'none'
-        shell: python
-        env:
-          BN_LICENSE_B64: ${{ matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || matrix.platform != 'linux-x64-headless' && secrets.BN_LICENSE_B64 || '' }}
-        run: |
-          import base64, json, os, sys
-          entries = json.loads(base64.b64decode(os.environ["BN_LICENSE_B64"]))
-          for entry in entries if isinstance(entries, list) else [entries]:
-              for key, value in entry.items():
-                  if not isinstance(value, str) or not value or key in ("product", "type"):
-                      continue
-                  if "\n" in value or "\r" in value:
-                      sys.exit(f"license field {key!r} spans lines and cannot be masked")
-                  print(f"::add-mask::{value}")
-
-      # The license's serial asks Binary Ninja's download service for a fresh link to the
-      # channel's current build, retrying network and server errors. It downloads into
+      # The script first masks every license field (GitHub only redacts the base64 secret), then
+      # the serial asks Binary Ninja's download service for a fresh link to the channel's current
+      # build, retrying network and server errors. It downloads into
       # RUNNER_TEMP, which the runner empties at the start and end of every job.
       - name: Download Binary Ninja
         if: steps.config.outputs.method != 'none'
@@ -304,22 +285,6 @@ jobs:
       - name: Install dependencies
         if: steps.config.outputs.method != 'none'
         run: python -m pip install -e ".[dev]"
-
-      - name: Mask license fields
-        if: steps.config.outputs.method != 'none'
-        shell: python
-        env:
-          BN_LICENSE_B64: ${{ secrets.BN_LICENSE_B64 }}
-        run: |
-          import base64, json, os, sys
-          entries = json.loads(base64.b64decode(os.environ["BN_LICENSE_B64"]))
-          for entry in entries if isinstance(entries, list) else [entries]:
-              for key, value in entry.items():
-                  if not isinstance(value, str) or not value or key in ("product", "type"):
-                      continue
-                  if "\n" in value or "\r" in value:
-                      sys.exit(f"license field {key!r} spans lines and cannot be masked")
-                  print(f"::add-mask::{value}")
 
       - name: Download and set up Binary Ninja (Linux)
         if: steps.config.outputs.method != 'none'

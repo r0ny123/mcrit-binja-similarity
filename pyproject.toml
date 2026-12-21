@@ -19,9 +19,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# hypothesis is pinned exactly: a new release can change how it generates examples,
-# which would make a property failure reproduce on one machine and not the next.
-dev = ["pytest", "ruff", "ty", "hypothesis==6.170.14"]
+# Pinned so a new release can't turn CI red on its own; Dependabot bumps them together.
+# hypothesis also changes how it generates examples between releases.
+dev = ["pytest==9.2.0", "ruff==0.17.8", "ty==1.5.0", "hypothesis==6.170.14"]
 
 [tool.ruff]
 target-version = "py312"
@@ -48,7 +48,3 @@ exclude = ["examples"]
 
 [tool.ty.analysis]
 replace-imports-with-any = ["binaryninja.**", "mcrit.**", "tqdm", "waitress"]
-
-[tool.pyright]
-venvPath = "."
-venv = ".venv"
