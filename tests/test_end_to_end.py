@@ -36,6 +36,12 @@ if not hasattr(bn, "SimilaritySession"):
 KNOWN_FUNCTIONS = ("deflate", "inflate")
 # The two builds differ only in optimisation level, so a large majority of functions must match.
 MIN_RESULTS = 20
+# Best matches that land on their namesake, O2 -> Os, measured with the pinned SMDA and MCRIT.
+# MinHash is seeded, so these repeat exactly; the slack only absorbs Binary Ninja analysis drift.
+NAME_AGREEMENT = {"x86_64": 23, "arm64": 23, "armv7": 25, "thumb2": 30}
+AGREEMENT_SLACK = 2
+# Mean similarity (0-255) of those namesake matches; measured 190 to 209 across the four arches.
+MIN_MEAN_SIMILARITY = 180
 SESSION_TIMEOUT = 600
 REQUEST_TIMEOUT = 2
 
@@ -249,10 +255,13 @@ def test_known_functions_match_their_namesake(matched):
         target = _entity_name(matched.reference_node, result.target.entity_id)
         if result.similarity >= best.get(source, (-1, ""))[0]:
             best[source] = (result.similarity, target)
-    agreeing = sum(1 for source, (_score, target) in best.items() if source == target)
+    agreeing = [score for source, (score, target) in best.items() if source == target]
     # Inlining differs between -O2 and -Os, so a few best matches legitimately land on a
-    # neighbouring function; a majority pointing elsewhere would mean the matching is wrong.
-    assert agreeing >= 0.6 * len(best), f"only {agreeing} of {len(best)} best matches agree by name"
+    # neighbouring function; fewer on their namesake than measured means matching got worse.
+    floor = NAME_AGREEMENT[matched.arch] - AGREEMENT_SLACK
+    assert len(agreeing) >= floor, f"{len(agreeing)} namesake matches, expected at least {floor}"
+    mean = sum(agreeing) / len(agreeing)
+    assert mean >= MIN_MEAN_SIMILARITY, f"namesake matches score {mean:.0f} on average"
 
 
 def test_render_paints_both_sides_of_a_matched_pair(matched):
