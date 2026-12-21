@@ -31,13 +31,15 @@ You need Binary Ninja **Ultimate** 6.0, build 10601 or newer. Binary Similarity 
 
    ```bash
    git clone https://github.com/r0ny123/mcrit-binja-similarity
-   ln -s "$PWD/mcrit-binja-similarity" ~/.binaryninja/plugins/   # Linux
-   ln -s "$PWD/mcrit-binja-similarity" ~/Library/Application\ Support/Binary\ Ninja/plugins/   # macOS
+   # Linux
+   ln -s "$PWD/mcrit-binja-similarity" ~/.binaryninja/plugins/
+   # macOS
+   ln -s "$PWD/mcrit-binja-similarity" ~/Library/Application\ Support/Binary\ Ninja/plugins/
    ```
 
    ```bat
    :: Windows
-   mklink /J "%APPDATA%\Binary Ninja\plugins\mcrit-binja-similarity" mcrit-binja-similarity
+   mklink /J "%APPDATA%\Binary Ninja\plugins\mcrit-binja-similarity" "%CD%\mcrit-binja-similarity"
    ```
 
 2. Open the command palette (`Cmd/Ctrl+P`), run `Install python3 module`, and enter:
@@ -89,6 +91,8 @@ Then run `Plugins > MCRIT Similarity > Test Server Connection`. The quickest ser
 
 ## Settings
 
+They're under **MCRIT Binary Similarity** in Settings. The **MCRIT** group belongs to the MCRIT plugin.
+
 | Setting | What it does |
 |---|---|
 | Server URL | `builtin`, an MCRIT API URL, or mcritweb's `/api/` URL |
@@ -97,10 +101,10 @@ Then run `Plugins > MCRIT Similarity > Test Server Connection`. The quickest ser
 | Built-in corpus | Export file loaded when the built-in server starts |
 
 Each session also has options under **Configuration**:
-- Matching: MinHash threshold, PicHash size, LSH bands, maximum candidates and library matches.
-- Uploads, with an optional family and version. These are on for local servers and off for remote ones, because an upload sends the binary's disassembly to the server.
+- Matching: MinHash threshold, PicHash size, Band Matches Required, Max Results and Include Library.
+- **Persist Samples** (uploads), with an optional family and version. It's on for local servers and off for remote ones, because an upload sends the binary's disassembly to the server.
 - **Apply corpus labels**: names an unnamed function after the target's MCRIT label.
-- **Query per node**: queries the corpus once for all of a function's incoming edges.
+- **Query per node**: when a binary has two or more incoming edges, it queries the corpus once and splits the result per edge. This is slower on a large corpus.
 
 Reports are cached under `<Binary Ninja user folder>/mcrit_similarity/smda_reports`. Delete that folder to clear the cache.
 
