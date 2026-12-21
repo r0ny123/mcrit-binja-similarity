@@ -44,7 +44,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Sync pins
+      - name: Sync dependency pins
         id: sync
         run: |
           python .github/scripts/sync_pins.py

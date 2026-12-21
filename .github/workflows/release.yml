@@ -26,10 +26,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Check
+      - name: Check version and changelog
         run: python .github/scripts/release_notes.py "$GITHUB_REF_NAME"
 
   validate:
+    name: CI
     needs: notes
     uses: ./.github/workflows/ci.yml
 

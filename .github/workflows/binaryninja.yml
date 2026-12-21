@@ -60,7 +60,7 @@ jobs:
           # The headless license's serial gets the headless build, which has no Binary
           # Similarity; the similarity tests skip themselves there and run on the other jobs.
           - platform: linux-x64-headless
-            label: Linux x64, headless build
+            label: Linux x64 headless
             os: ubuntu-24.04
             runner_variable: BN_RUNNER_LINUX_X64
             bn_platform: linux
@@ -114,7 +114,7 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
-      - name: Install
+      - name: Install dependencies
         if: steps.config.outputs.method != 'none'
         run: python -m pip install -e ".[dev]"
 
@@ -209,7 +209,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $site | Out-Null
           Set-Content -Path (Join-Path $site "binaryninja.pth") -Value (Join-Path $root "python")
 
-      - name: Pytest (real Binary Ninja)
+      - name: Run tests (real Binary Ninja)
         if: steps.config.outputs.method != 'none'
         env:
           MCRIT_TEST_REAL_BINARYNINJA: "1"
@@ -217,7 +217,7 @@ jobs:
         run: python -m pytest tests -p no:cacheprovider --tb=short
 
       # The headless license has no Binary Similarity; linux-x64 runs these in e2e-mongodb below.
-      - name: Pytest end-to-end (launched MCRIT server)
+      - name: Run end-to-end tests (MCRIT server)
         if: steps.config.outputs.method != 'none' && matrix.platform != 'linux-x64-headless' && matrix.platform != 'linux-x64'
         timeout-minutes: 15
         env:
@@ -240,7 +240,7 @@ jobs:
   # the tests launch is MongoDB-backed and gets a worker process of its own. A service container
   # is job-wide, so this cannot be a step of the matrix above, which also covers macOS and Windows.
   e2e-mongodb:
-    name: Linux x64, MongoDB end-to-end (${{ matrix.channel }})
+    name: Linux x64 MongoDB end-to-end (${{ matrix.channel }})
     # `needs` keeps it from overlapping the matrix above. !cancelled() still runs it after a
     # continue-on-error dev failure, but not after a cancelled run.
     needs: test
@@ -294,7 +294,7 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
-      - name: Install
+      - name: Install dependencies
         if: steps.config.outputs.method != 'none'
         run: python -m pip install -e ".[dev]"
 
@@ -314,7 +314,7 @@ jobs:
                       sys.exit(f"license field {key!r} spans lines and cannot be masked")
                   print(f"::add-mask::{value}")
 
-      - name: Set up Binary Ninja
+      - name: Download and set up Binary Ninja (Linux)
         if: steps.config.outputs.method != 'none'
         shell: bash
         env:
@@ -330,7 +330,7 @@ jobs:
           echo "$RUNNER_TEMP/binaryninja/python" > "$site/binaryninja.pth"
 
       # The test fixtures start and stop every server and worker themselves.
-      - name: Pytest end-to-end (MongoDB-backed MCRIT)
+      - name: Run end-to-end tests (MongoDB-backed MCRIT)
         if: steps.config.outputs.method != 'none'
         timeout-minutes: 20
         env:
