@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Requires `smda` 7.0.0 and `mcrit` 1.18.0. The built-in server now gives the same results as an MCRIT 1.18 server.
+
 ## [0.3.0] - 2026-10-31
 
 ### Added
