@@ -47,76 +47,56 @@ jobs:
         platform: [linux-x64, linux-arm64, macos, windows, linux-x64-headless]
         # Pushes test the stable release; nightly and manual runs add the dev channel.
         channel: ${{ fromJSON(github.event_name == 'push' && '["stable"]' || inputs.channel == 'stable' && '["stable"]' || inputs.channel == 'dev' && '["dev"]' || '["stable", "dev"]') }}
+        # bn_platform is the download service's name for the build. Each license's serial gets
+        # the current build of the channel that the license is for, so no link needs renewing.
         include:
           - platform: linux-x64
             label: Linux x64
             os: ubuntu-24.04
             runner_variable: BN_RUNNER_LINUX_X64
-            secret_suffix: LINUX_X64
+            bn_platform: linux
             license_secret: BN_LICENSE_B64
-          # A headless serial downloads the current Linux x86_64 build of the channel, and that
-          # build only accepts the headless license, which has no Binary Similarity. This job
-          # tracks new builds without URL upkeep; the similarity tests run on the other jobs.
+          # The headless license's serial gets the headless build, which has no Binary
+          # Similarity; the similarity tests skip themselves there and run on the other jobs.
           - platform: linux-x64-headless
             label: Linux x64, headless build
             os: ubuntu-24.04
             runner_variable: BN_RUNNER_LINUX_X64
-            secret_suffix: NONE
+            bn_platform: linux
             license_secret: BN_HEADLESS_LICENSE_B64
           - platform: linux-arm64
             label: Linux arm64
             os: ubuntu-24.04-arm
             runner_variable: BN_RUNNER_LINUX_ARM64
-            secret_suffix: LINUX_ARM64
+            bn_platform: linux-arm
             license_secret: BN_LICENSE_B64
           - platform: macos
             label: macOS
             os: macos-15
             runner_variable: BN_RUNNER_MACOS
-            secret_suffix: MACOS
+            bn_platform: macosx
             license_secret: BN_LICENSE_B64
           - platform: windows
             label: Windows
             os: windows-2025
             runner_variable: BN_RUNNER_WINDOWS
-            secret_suffix: WINDOWS
+            bn_platform: win64
             license_secret: BN_LICENSE_B64
 
     steps:
-      # Secrets cannot appear in `if:`; only these booleans leave this step. Every secret is
+      # Secrets cannot appear in `if:`; only this boolean leaves this step. Every secret is
       # named literally: a computed `secrets[...]` lookup hands the runner the whole context.
       - name: Check configuration
         id: config
         shell: bash
         env:
           HAS_LICENSE: ${{ (matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || secrets.BN_LICENSE_B64) != '' }}
-          HAS_SERIAL: ${{ secrets.BN_SERIAL != '' }}
-          URL_LINUX_X64_STABLE: ${{ secrets.BN_DOWNLOAD_URL_LINUX_X64_STABLE != '' }}
-          URL_LINUX_X64_DEV: ${{ secrets.BN_DOWNLOAD_URL_LINUX_X64_DEV != '' }}
-          URL_LINUX_ARM64_STABLE: ${{ secrets.BN_DOWNLOAD_URL_LINUX_ARM64_STABLE != '' }}
-          URL_LINUX_ARM64_DEV: ${{ secrets.BN_DOWNLOAD_URL_LINUX_ARM64_DEV != '' }}
-          URL_MACOS_STABLE: ${{ secrets.BN_DOWNLOAD_URL_MACOS_STABLE != '' }}
-          URL_MACOS_DEV: ${{ secrets.BN_DOWNLOAD_URL_MACOS_DEV != '' }}
-          URL_WINDOWS_STABLE: ${{ secrets.BN_DOWNLOAD_URL_WINDOWS_STABLE != '' }}
-          URL_WINDOWS_DEV: ${{ secrets.BN_DOWNLOAD_URL_WINDOWS_DEV != '' }}
           PLATFORM: ${{ matrix.platform }}
           LICENSE_SECRET: ${{ matrix.license_secret }}
-          URL_NAME: URL_${{ matrix.secret_suffix }}_${{ matrix.channel == 'dev' && 'DEV' || 'STABLE' }}
         run: |
-          HAS_URL="${!URL_NAME:-false}"
-          if [[ "$HAS_LICENSE" != true ]]; then
-            method=none reason="$LICENSE_SECRET is not set"
-          elif [[ "$PLATFORM" == linux-x64-headless ]]; then
-            if [[ "$HAS_SERIAL" == true ]]; then method=serial; else method=none reason="BN_SERIAL is not set"; fi
-          elif [[ "$HAS_URL" == true && "$PLATFORM" == linux-* ]]; then
-            method=url
-          elif [[ "$HAS_URL" == true ]]; then
-            method=installer
-          else
-            method=none reason="no download for this platform and channel is configured"
-          fi
+          if [[ "$HAS_LICENSE" == true ]]; then method=serial; else method=none; fi
           echo "method=$method" >> "$GITHUB_OUTPUT"
-          if [[ "$method" == none ]]; then echo "::notice::Skipping $PLATFORM: $reason"; fi
+          if [[ "$method" == none ]]; then echo "::notice::Skipping $PLATFORM: $LICENSE_SECRET is not set"; fi
 
       - name: Checkout
         if: steps.config.outputs.method != 'none'
@@ -137,33 +117,43 @@ jobs:
         if: steps.config.outputs.method != 'none'
         run: python -m pip install -e ".[dev]"
 
-      # The serial only reaches this pinned action; it downloads into RUNNER_TEMP, which the
-      # runner empties at the start and end of every job. Nothing is cached or uploaded.
-      - name: Set up Binary Ninja (serial)
-        if: steps.config.outputs.method == 'serial'
-        uses: Vector35/setup-binary-ninja@1db3cd42c398a8c15ef4ab5ffa91ca0cea0c2d07 # main, 2026-02-24 (node20)
-        with:
-          license: ${{ secrets.BN_SERIAL }}
-          dev-branch: ${{ matrix.channel == 'dev' }}
+      # The secret is base64, so GitHub only redacts that form; register every decoded field too,
+      # before anything that reads the license runs. A workflow command is one line, so a value
+      # with a line break is refused, never printed.
+      - name: Mask license fields
+        if: steps.config.outputs.method != 'none'
+        shell: python
+        env:
+          BN_LICENSE_B64: ${{ matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || secrets.BN_LICENSE_B64 }}
+        run: |
+          import base64, json, os, sys
+          entries = json.loads(base64.b64decode(os.environ["BN_LICENSE_B64"]))
+          for entry in entries if isinstance(entries, list) else [entries]:
+              for key, value in entry.items():
+                  if not isinstance(value, str) or not value or key in ("product", "type"):
+                      continue
+                  if "\n" in value or "\r" in value:
+                      sys.exit(f"license field {key!r} spans lines and cannot be masked")
+                  print(f"::add-mask::{value}")
 
+      # The license's serial asks Binary Ninja's download service for a fresh link to the
+      # channel's current build, retrying network and server errors. It downloads into
+      # RUNNER_TEMP, which the runner empties at the start and end of every job.
       - name: Download Binary Ninja
-        if: steps.config.outputs.method == 'url' || steps.config.outputs.method == 'installer'
+        if: steps.config.outputs.method != 'none'
         shell: bash
         env:
-          BN_DOWNLOAD_URL_LINUX_X64_STABLE: ${{ secrets.BN_DOWNLOAD_URL_LINUX_X64_STABLE }}
-          BN_DOWNLOAD_URL_LINUX_X64_DEV: ${{ secrets.BN_DOWNLOAD_URL_LINUX_X64_DEV }}
-          BN_DOWNLOAD_URL_LINUX_ARM64_STABLE: ${{ secrets.BN_DOWNLOAD_URL_LINUX_ARM64_STABLE }}
-          BN_DOWNLOAD_URL_LINUX_ARM64_DEV: ${{ secrets.BN_DOWNLOAD_URL_LINUX_ARM64_DEV }}
-          BN_DOWNLOAD_URL_MACOS_STABLE: ${{ secrets.BN_DOWNLOAD_URL_MACOS_STABLE }}
-          BN_DOWNLOAD_URL_MACOS_DEV: ${{ secrets.BN_DOWNLOAD_URL_MACOS_DEV }}
-          BN_DOWNLOAD_URL_WINDOWS_STABLE: ${{ secrets.BN_DOWNLOAD_URL_WINDOWS_STABLE }}
-          BN_DOWNLOAD_URL_WINDOWS_DEV: ${{ secrets.BN_DOWNLOAD_URL_WINDOWS_DEV }}
-          URL_NAME: BN_DOWNLOAD_URL_${{ matrix.secret_suffix }}_${{ matrix.channel == 'dev' && 'DEV' || 'STABLE' }}
-        run: curl -fsSL --retry 3 -o "$RUNNER_TEMP/binaryninja-download" "${!URL_NAME}"
+          BN_LICENSE_B64: ${{ matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || secrets.BN_LICENSE_B64 }}
+          BN_PLATFORM: ${{ matrix.bn_platform }}
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          args=(--platform "$BN_PLATFORM" --output "$RUNNER_TEMP/binaryninja-download")
+          if [[ "$CHANNEL" == dev ]]; then args+=(--dev); fi
+          python .github/scripts/fetch_binaryninja.py "${args[@]}"
 
-      # The Linux download is the zip the action unpacks into RUNNER_TEMP.
+      # The Linux download is a zip holding one binaryninja folder.
       - name: Set up Binary Ninja (Linux)
-        if: steps.config.outputs.method == 'url'
+        if: steps.config.outputs.method != 'none' && runner.os == 'Linux'
         shell: bash
         run: |
           unzip -q -o "$RUNNER_TEMP/binaryninja-download" -d "$RUNNER_TEMP"
@@ -174,7 +164,7 @@ jobs:
       # A prompt from hdiutil reads end-of-file and fails instead of waiting. -noverify skips the
       # image checksum pass; the download already came over HTTPS.
       - name: Set up Binary Ninja (macOS)
-        if: steps.config.outputs.method == 'installer' && runner.os == 'macOS'
+        if: steps.config.outputs.method != 'none' && runner.os == 'macOS'
         shell: bash
         timeout-minutes: 15
         run: |
@@ -189,7 +179,7 @@ jobs:
 
       # 7-Zip unpacks NSIS installers without running them; otherwise fall back to a silent install.
       - name: Set up Binary Ninja (Windows)
-        if: steps.config.outputs.method == 'installer' && runner.os == 'Windows'
+        if: steps.config.outputs.method != 'none' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $installer = Join-Path $env:RUNNER_TEMP "binaryninja-download.exe"
@@ -217,24 +207,6 @@ jobs:
           $site = (python -m site --user-site).Trim()
           New-Item -ItemType Directory -Force -Path $site | Out-Null
           Set-Content -Path (Join-Path $site "binaryninja.pth") -Value (Join-Path $root "python")
-
-      # The secret is base64, so GitHub only redacts that form; register every decoded field too.
-      # A workflow command is one line, so a value with a line break is refused, never printed.
-      - name: Mask license fields
-        if: steps.config.outputs.method != 'none'
-        shell: python
-        env:
-          BN_LICENSE_B64: ${{ matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || secrets.BN_LICENSE_B64 }}
-        run: |
-          import base64, json, os, sys
-          entries = json.loads(base64.b64decode(os.environ["BN_LICENSE_B64"]))
-          for entry in entries if isinstance(entries, list) else [entries]:
-              for key, value in entry.items():
-                  if not isinstance(value, str) or not value or key in ("product", "type"):
-                      continue
-                  if "\n" in value or "\r" in value:
-                      sys.exit(f"license field {key!r} spans lines and cannot be masked")
-                  print(f"::add-mask::{value}")
 
       - name: Pytest (real Binary Ninja)
         if: steps.config.outputs.method != 'none'
@@ -302,11 +274,10 @@ jobs:
         shell: bash
         env:
           HAS_LICENSE: ${{ secrets.BN_LICENSE_B64 != '' }}
-          HAS_URL: ${{ (matrix.channel == 'dev' && secrets.BN_DOWNLOAD_URL_LINUX_X64_DEV || secrets.BN_DOWNLOAD_URL_LINUX_X64_STABLE) != '' }}
         run: |
-          if [[ "$HAS_LICENSE" == true && "$HAS_URL" == true ]]; then method=url; else method=none; fi
+          if [[ "$HAS_LICENSE" == true ]]; then method=serial; else method=none; fi
           echo "method=$method" >> "$GITHUB_OUTPUT"
-          if [[ "$method" == none ]]; then echo "::notice::Skipping: no license or download URL"; fi
+          if [[ "$method" == none ]]; then echo "::notice::Skipping: BN_LICENSE_B64 is not set"; fi
 
       - name: Checkout
         if: steps.config.outputs.method != 'none'
@@ -326,18 +297,6 @@ jobs:
         if: steps.config.outputs.method != 'none'
         run: python -m pip install -e ".[dev]"
 
-      - name: Set up Binary Ninja
-        if: steps.config.outputs.method != 'none'
-        shell: bash
-        env:
-          DOWNLOAD_URL: ${{ matrix.channel == 'dev' && secrets.BN_DOWNLOAD_URL_LINUX_X64_DEV || secrets.BN_DOWNLOAD_URL_LINUX_X64_STABLE }}
-        run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/binaryninja-download" "$DOWNLOAD_URL"
-          unzip -q -o "$RUNNER_TEMP/binaryninja-download" -d "$RUNNER_TEMP"
-          site="$(python -m site --user-site)"
-          mkdir -p "$site"
-          echo "$RUNNER_TEMP/binaryninja/python" > "$site/binaryninja.pth"
-
       - name: Mask license fields
         if: steps.config.outputs.method != 'none'
         shell: python
@@ -353,6 +312,21 @@ jobs:
                   if "\n" in value or "\r" in value:
                       sys.exit(f"license field {key!r} spans lines and cannot be masked")
                   print(f"::add-mask::{value}")
+
+      - name: Set up Binary Ninja
+        if: steps.config.outputs.method != 'none'
+        shell: bash
+        env:
+          BN_LICENSE_B64: ${{ secrets.BN_LICENSE_B64 }}
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          args=(--platform linux --output "$RUNNER_TEMP/binaryninja-download")
+          if [[ "$CHANNEL" == dev ]]; then args+=(--dev); fi
+          python .github/scripts/fetch_binaryninja.py "${args[@]}"
+          unzip -q -o "$RUNNER_TEMP/binaryninja-download" -d "$RUNNER_TEMP"
+          site="$(python -m site --user-site)"
+          mkdir -p "$site"
+          echo "$RUNNER_TEMP/binaryninja/python" > "$site/binaryninja.pth"
 
       # The test fixtures start and stop every server and worker themselves.
       - name: Pytest end-to-end (MongoDB-backed MCRIT)
