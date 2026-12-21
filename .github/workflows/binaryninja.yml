@@ -48,6 +48,11 @@ jobs:
         platform: [linux-x64, linux-arm64, macos, windows, linux-x64-headless]
         # Pushes test the stable release; nightly and manual runs add the dev channel.
         channel: ${{ fromJSON(github.event_name == 'push' && '["stable"]' || inputs.channel == 'stable' && '["stable"]' || inputs.channel == 'dev' && '["dev"]' || '["stable", "dev"]') }}
+        # Jobs run one at a time, so the dev channel is tracked on Linux x64 only.
+        exclude:
+          - { platform: linux-arm64, channel: dev }
+          - { platform: macos, channel: dev }
+          - { platform: windows, channel: dev }
         # bn_platform is the download service's name for the build. Each license's serial gets
         # the current build of the channel that the license is for, so no link needs renewing.
         include:
