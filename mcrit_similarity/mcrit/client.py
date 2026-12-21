@@ -8,6 +8,7 @@ provider visits.
 from __future__ import annotations
 
 import random
+import re
 import threading
 import time
 from typing import Any
@@ -25,6 +26,9 @@ _RETRY_STATUS = frozenset({502, 503, 504})
 _RETRY_ATTEMPTS = 3
 _RETRY_BASE_DELAY = 0.5
 _RETRY_MAX_DELAY = 4.0
+
+_SETTINGS = "Settings > MCRIT Binary Similarity"
+URL_HINT = "mcritweb's API URL ends in /api/; a direct MCRIT server's does not."
 
 _LOCAL = threading.local()
 
@@ -106,11 +110,11 @@ class McritClient:
             except requests.ConnectionError as exc:
                 # ConnectTimeout is both, and belongs with the timeouts.
                 if last or isinstance(exc, requests.Timeout):
-                    raise McritUnavailableError(f"MCRIT request failed: {exc}") from exc
+                    raise self._unavailable(exc) from exc
                 time.sleep(_retry_delay(attempt))
                 continue
             except requests.RequestException as exc:
-                raise McritUnavailableError(f"MCRIT request failed: {exc}") from exc
+                raise self._unavailable(exc) from exc
             if not last and response.status_code in _RETRY_STATUS:
                 time.sleep(_retry_delay(attempt))
                 continue
@@ -118,15 +122,44 @@ class McritClient:
         # Unreachable: the last attempt always returns or raises. Here for the type checker.
         raise McritUnavailableError("MCRIT request failed: retries exhausted")
 
+    def _unavailable(self, exc: requests.RequestException) -> McritUnavailableError:
+        """Say what to change for a request that got no HTTP answer; the cause stays chained."""
+        where = f"Cannot reach MCRIT at {self.mcrit_server}"
+        if isinstance(exc, requests.Timeout):
+            limit = f" within {self.timeout:g} s" if self.timeout else ""
+            return McritUnavailableError(
+                f"{where}: no answer{limit}. Check the server URL, or if the server is just "
+                f"slow, raise Request timeout in {_SETTINGS}."
+            )
+        if isinstance(exc, requests.exceptions.SSLError):
+            return McritUnavailableError(
+                f"{where}: TLS failed. Check the http/https scheme and the server's certificate."
+            )
+        if isinstance(exc, requests.exceptions.ProxyError):
+            return McritUnavailableError(
+                f"{where}: the HTTP(S) proxy failed. Check the proxy settings."
+            )
+        if isinstance(exc, requests.ConnectionError):
+            errno = re.search(r"\[Errno -?\d+\] ([^\"')]+)", str(exc))
+            cause = f" ({errno.group(1).strip()})" if errno else ""
+            return McritUnavailableError(
+                f"{where}{cause}. Check the server URL and that the server is running."
+            )
+        return McritUnavailableError(f"MCRIT request to {self.mcrit_server} failed: {exc}")
+
     def _handle_response(self, response: requests.Response) -> Any:
         status = response.status_code
         if status in (401, 403):
             raise McritAuthError(
-                f"MCRIT rejected the request (HTTP {status}); check the API token. "
-                "Uploading samples through mcritweb requires a contributor or admin token."
+                f"MCRIT at {self.mcrit_server} rejected the request (HTTP {status}); check API "
+                f"token and Username in {_SETTINGS}. Uploading samples through mcritweb "
+                "requires a contributor or admin token."
             )
         if status in (301, 302, 303, 307, 308):
-            raise McritHttpError(f"MCRIT server returned unexpected redirect HTTP {status}")
+            raise McritHttpError(
+                f"MCRIT at {self.mcrit_server} redirected the request (HTTP {status}) to "
+                f"{response.headers.get('Location') or '?'}; check the server URL. {URL_HINT}"
+            )
         if status in (404, 410):
             return None
         if status == 400:
@@ -146,7 +179,10 @@ class McritClient:
         try:
             payload = response.json()
         except ValueError as exc:
-            raise McritHttpError("MCRIT returned a non-JSON body") from exc
+            raise McritHttpError(
+                f"{self.mcrit_server} did not answer with JSON, so it is not an MCRIT API URL. "
+                f"{URL_HINT}"
+            ) from exc
         if not isinstance(payload, dict):
             return payload
         if payload.get("status") == "failed":
@@ -176,6 +212,8 @@ class McritClient:
     def add_report(self, smda_report: Any) -> dict[str, Any]:
         payload = smda_report.toDict() if hasattr(smda_report, "toDict") else smda_report
         data = self._request("POST", "samples", json=payload)
+        if data is None:
+            raise McritHttpError(f"{self.mcrit_server} has no MCRIT samples route. {URL_HINT}")
         if not isinstance(data, dict) or "sample_info" not in data:
             raise McritHttpError("MCRIT addReport did not return sample_info")
         return data

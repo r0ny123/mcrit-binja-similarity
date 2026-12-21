@@ -93,7 +93,8 @@ def await_job(
         if job.get("terminated") or job.get("is_terminated"):
             raise McritJobError(f"MCRIT job {job_id} was terminated")
         if job_failed(job):
-            raise McritJobError(f"MCRIT job {job_id} failed: {job.get('last_error') or 'failed'}")
+            detail = job.get("last_error") or "no error recorded; see the MCRIT worker's log"
+            raise McritJobError(f"MCRIT job {job_id} failed on the server: {detail}")
         result_id = job.get("result")
         if result_id is not None or job.get("finished_at") is not None or job.get("is_finished"):
             if result_id is None:

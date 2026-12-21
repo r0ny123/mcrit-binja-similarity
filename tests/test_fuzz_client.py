@@ -86,18 +86,28 @@ def test_absent_resources_are_a_miss_not_an_error(status):
 
 
 @pytest.mark.parametrize(
-    "exception",
+    ("exception", "hint"),
     [
-        requests.ConnectionError("refused"),
-        requests.Timeout("slow"),
-        requests.TooManyRedirects("loop"),
-        requests.RequestException("other"),
+        (
+            requests.ConnectionError(
+                "Max retries exceeded (Caused by NewConnectionError(\"HTTPConnection(host='h', "
+                'port=1): Failed to establish a new connection: [Errno 111] Connection refused"))'
+            ),
+            r"\(Connection refused\)\. Check the server URL",
+        ),
+        (requests.ConnectionError("reset"), r"\. Check the server URL and"),
+        (requests.exceptions.ProxyError("[Errno 111] Connection refused"), "proxy failed"),
+        (requests.Timeout("slow"), "no answer within 30 s.*raise Request timeout"),
+        (requests.ConnectTimeout("slow"), "no answer within 30 s.*Check the server URL"),
+        (requests.exceptions.SSLError("bad cert"), "TLS failed"),
+        (requests.TooManyRedirects("loop"), "failed: loop"),
+        (requests.RequestException("other"), "failed: other"),
     ],
 )
-def test_connection_failures_become_unavailable(exception):
+def test_connection_failures_become_unavailable(exception, hint):
     with (
         patch("mcrit_similarity.mcrit.client._send", side_effect=exception),
-        pytest.raises(McritUnavailableError, match="MCRIT request failed"),
+        pytest.raises(McritUnavailableError, match=f"https://mcrit.example/.*{hint}"),
     ):
         client().get_version()
 
@@ -105,8 +115,29 @@ def test_connection_failures_become_unavailable(exception):
 def test_a_non_json_body_is_rejected():
     with patch("mcrit_similarity.mcrit.client._send") as request:
         request.return_value = FakeResponse(200, None, text="<html>")
-        with pytest.raises(McritHttpError, match="non-JSON"):
+        with pytest.raises(McritHttpError, match="not an MCRIT API URL.*/api/"):
             client().get_version()
+
+
+def test_a_redirect_points_at_the_server_url():
+    with patch("mcrit_similarity.mcrit.client._send") as request:
+        request.return_value = FakeResponse(302, None, headers={"Location": "/login"})
+        with pytest.raises(McritHttpError, match="redirected.*to /login.*/api/"):
+            client().get_version()
+
+
+def test_a_rejected_token_names_the_settings():
+    with patch("mcrit_similarity.mcrit.client._send") as request:
+        request.return_value = FakeResponse(401, None)
+        with pytest.raises(McritAuthError, match="API token and Username in Settings > MCRIT"):
+            client().get_version()
+
+
+def test_an_upload_to_a_wrong_url_says_so():
+    with patch("mcrit_similarity.mcrit.client._send") as request:
+        request.return_value = FakeResponse(404, None)
+        with pytest.raises(McritHttpError, match="no MCRIT samples route"):
+            client().add_report({"sha256": "ab"})
 
 
 @given(st.one_of(st.none(), st.integers(), st.text(), st.lists(st.integers(), max_size=3)))

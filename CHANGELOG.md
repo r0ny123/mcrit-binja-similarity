@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Connection, timeout, TLS, login and failed-job errors now name the server and say which setting to fix. A wrong server URL (such as mcritweb without `/api/`) is reported as such instead of as a missing sample.
+
 ## [0.4.0] - 2026-12-21
 
 ### Changed
