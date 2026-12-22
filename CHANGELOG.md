@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-22
+
 ### Changed
 
 - Connection, timeout, TLS, login and failed-job errors now name the server and say which setting to fix. A wrong server URL (such as mcritweb without `/api/`) is reported as such instead of as a missing sample.
@@ -66,7 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A token is only sent over HTTPS, or HTTP to a loopback address; redirects and credentials in the server URL are refused.
 - The built-in server listens only on 127.0.0.1 and accepts only requests carrying a token generated for each Binary Ninja run.
 
-[Unreleased]: https://github.com/r0ny123/mcrit-binja-similarity/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/r0ny123/mcrit-binja-similarity/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/r0ny123/mcrit-binja-similarity/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/r0ny123/mcrit-binja-similarity/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/r0ny123/mcrit-binja-similarity/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/r0ny123/mcrit-binja-similarity/compare/v0.1.0...v0.2.0
