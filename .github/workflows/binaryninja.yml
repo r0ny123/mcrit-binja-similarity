@@ -73,7 +73,8 @@ jobs:
             license_secret: BN_LICENSE_B64
           - id: macos
             label: macOS
-            os: macos-15
+            # Intel: GitHub is short of arm64 macOS machines, and those jobs get cancelled in the queue.
+            os: macos-15-intel
             runner_variable: BN_RUNNER_MACOS
             bn_platform: macosx
             license_secret: BN_LICENSE_B64
