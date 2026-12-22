@@ -36,29 +36,22 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.label }} (${{ matrix.channel }})
+    name: ${{ matrix.platform.label }} (${{ matrix.channel }})
     # Only the default branch uses the license; pull request code never runs with it.
     if: github.ref == 'refs/heads/main'
     environment: binaryninja
-    runs-on: ${{ vars[matrix.runner_variable] || matrix.os }}
+    runs-on: ${{ vars[matrix.platform.runner_variable] || matrix.platform.os }}
     timeout-minutes: 40
     continue-on-error: ${{ matrix.channel == 'dev' }}
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        platform: [linux-x64, linux-arm64, macos, windows, linux-x64-headless]
-        # Pushes test stable, weekday nightlies dev, Sunday and manual runs both.
-        channel: ${{ fromJSON(github.event_name == 'push' && '["stable"]' || inputs.channel == 'stable' && '["stable"]' || (inputs.channel == 'dev' || github.event.schedule == '23 3 * * 1-6') && '["dev"]' || '["stable", "dev"]') }}
-        # Jobs run one at a time, so the dev channel is tracked on Linux x64 only.
-        exclude:
-          - { platform: linux-arm64, channel: dev }
-          - { platform: macos, channel: dev }
-          - { platform: windows, channel: dev }
         # bn_platform is the download service's name for the build. Each license's serial gets
         # the current build of the channel that the license is for, so no link needs renewing.
-        include:
-          - platform: linux-x64
+        # These are objects, not `include` rows: an `include` row brings an excluded job back.
+        platform:
+          - id: linux-x64
             label: Linux x64
             os: ubuntu-24.04
             runner_variable: BN_RUNNER_LINUX_X64
@@ -66,30 +59,37 @@ jobs:
             license_secret: BN_LICENSE_B64
           # The headless license's serial gets the headless build, which has no Binary
           # Similarity; the similarity tests skip themselves there and run on the other jobs.
-          - platform: linux-x64-headless
+          - id: linux-x64-headless
             label: Linux x64 headless
             os: ubuntu-24.04
             runner_variable: BN_RUNNER_LINUX_X64
             bn_platform: linux
             license_secret: BN_HEADLESS_LICENSE_B64
-          - platform: linux-arm64
+          - id: linux-arm64
             label: Linux arm64
             os: ubuntu-24.04-arm
             runner_variable: BN_RUNNER_LINUX_ARM64
             bn_platform: linux-arm
             license_secret: BN_LICENSE_B64
-          - platform: macos
+          - id: macos
             label: macOS
             os: macos-15
             runner_variable: BN_RUNNER_MACOS
             bn_platform: macosx
             license_secret: BN_LICENSE_B64
-          - platform: windows
+          - id: windows
             label: Windows
             os: windows-2025
             runner_variable: BN_RUNNER_WINDOWS
             bn_platform: win64
             license_secret: BN_LICENSE_B64
+        # Pushes test stable, weekday nightlies dev, Sunday and manual runs both.
+        channel: ${{ fromJSON(github.event_name == 'push' && '["stable"]' || inputs.channel == 'stable' && '["stable"]' || (inputs.channel == 'dev' || github.event.schedule == '23 3 * * 1-6') && '["dev"]' || '["stable", "dev"]') }}
+        # Jobs run one at a time, so the dev channel is tracked on Linux x64 only.
+        exclude:
+          - { platform: { id: linux-arm64 }, channel: dev }
+          - { platform: { id: macos }, channel: dev }
+          - { platform: { id: windows }, channel: dev }
 
     steps:
       # Secrets cannot appear in `if:`; only this boolean leaves this step. Every secret is
@@ -98,9 +98,9 @@ jobs:
         id: config
         shell: bash
         env:
-          HAS_LICENSE: ${{ (matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || matrix.platform != 'linux-x64-headless' && secrets.BN_LICENSE_B64 || '') != '' }}
-          PLATFORM: ${{ matrix.platform }}
-          LICENSE_SECRET: ${{ matrix.license_secret }}
+          HAS_LICENSE: ${{ (matrix.platform.id == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || matrix.platform.id != 'linux-x64-headless' && secrets.BN_LICENSE_B64 || '') != '' }}
+          PLATFORM: ${{ matrix.platform.id }}
+          LICENSE_SECRET: ${{ matrix.platform.license_secret }}
         run: |
           if [[ "$HAS_LICENSE" == true ]]; then method=serial; else method=none; fi
           echo "method=$method" >> "$GITHUB_OUTPUT"
@@ -132,8 +132,8 @@ jobs:
         if: steps.config.outputs.method != 'none'
         shell: bash
         env:
-          BN_LICENSE_B64: ${{ matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || matrix.platform != 'linux-x64-headless' && secrets.BN_LICENSE_B64 || '' }}
-          BN_PLATFORM: ${{ matrix.bn_platform }}
+          BN_LICENSE_B64: ${{ matrix.platform.id == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || matrix.platform.id != 'linux-x64-headless' && secrets.BN_LICENSE_B64 || '' }}
+          BN_PLATFORM: ${{ matrix.platform.bn_platform }}
           CHANNEL: ${{ matrix.channel }}
         run: |
           args=(--platform "$BN_PLATFORM" --output "$RUNNER_TEMP/binaryninja-download")
@@ -201,17 +201,17 @@ jobs:
         if: steps.config.outputs.method != 'none'
         env:
           MCRIT_TEST_REAL_BINARYNINJA: "1"
-          BN_LICENSE_B64: ${{ matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || matrix.platform != 'linux-x64-headless' && secrets.BN_LICENSE_B64 || '' }}
+          BN_LICENSE_B64: ${{ matrix.platform.id == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || matrix.platform.id != 'linux-x64-headless' && secrets.BN_LICENSE_B64 || '' }}
         run: python -m pytest tests -p no:cacheprovider --tb=short
 
       # The headless license has no Binary Similarity; linux-x64 runs these in e2e-mongodb below.
       - name: Run end-to-end tests (MCRIT server)
-        if: steps.config.outputs.method != 'none' && matrix.platform != 'linux-x64-headless' && matrix.platform != 'linux-x64'
+        if: steps.config.outputs.method != 'none' && matrix.platform.id != 'linux-x64-headless' && matrix.platform.id != 'linux-x64'
         timeout-minutes: 15
         env:
           MCRIT_TEST_REAL_BINARYNINJA: "1"
           MCRIT_TEST_E2E: "1"
-          BN_LICENSE_B64: ${{ matrix.platform == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || matrix.platform != 'linux-x64-headless' && secrets.BN_LICENSE_B64 || '' }}
+          BN_LICENSE_B64: ${{ matrix.platform.id == 'linux-x64-headless' && secrets.BN_HEADLESS_LICENSE_B64 || matrix.platform.id != 'linux-x64-headless' && secrets.BN_LICENSE_B64 || '' }}
         run: python -m pytest tests -m e2e -p no:cacheprovider --tb=short
 
       # Self-hosted runners keep the user site-packages between jobs.
